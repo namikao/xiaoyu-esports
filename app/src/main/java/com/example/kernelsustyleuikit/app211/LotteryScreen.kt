@@ -1,0 +1,604 @@
+package com.example.kernelsustyleuikit.app211
+
+import android.graphics.Paint
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** 抽奖页开关，客服页右上角菜单里点开 */
+object LotteryState {
+    var open by mutableStateOf(false)
+}
+
+private val WheelColors = listOf(
+    Color(0xFFF86FB6), Color(0xFF8B6CFF), Color(0xFF3FD0FF), Color(0xFFFFB25E),
+    Color(0xFFFF6B8A), Color(0xFF57E0B8), Color(0xFF9F7BFF), Color(0xFF49C6FF),
+)
+private val Golden = Color(0xFFFFD35C)
+private val InkBg = Color(0xFF070A12)
+
+@Composable
+fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
+    BackHandler { onClose() }
+
+    var info by remember { mutableStateOf<LotteryInfo?>(null) }
+    var mode by remember { mutableStateOf("free") }
+    var spinning by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<LotteryResult?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val rotation = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+
+    DisposableEffect(Unit) {
+        WheelSound.init(ctx)
+        onDispose { WheelSound.release() }
+    }
+
+    LaunchedEffect(session?.token) {
+        val t = session?.token ?: return@LaunchedEffect
+        runCatching { Api.lottery(t) }
+            .onSuccess { info = it }
+            .onFailure { err = it.message }
+    }
+
+    val wheel = if (mode == "paid") info?.paid else info?.free
+
+    fun spin() {
+        val s = session ?: run { onNeedLogin(); return }
+        val w = wheel ?: return
+        if (spinning || w.items.isEmpty()) return
+        val token = s.token
+        scope.launch {
+            spinning = true
+            err = null
+            runCatching { Api.lotteryDraw(token, mode) }
+                .onSuccess { r ->
+                    val n = w.items.size
+                    val sweep = 360f / n
+                    val want = ((-(r.index * sweep + sweep / 2f)) % 360f + 360f) % 360f
+                    val cur = ((rotation.value % 360f) + 360f) % 360f
+                    val delta = ((want - cur) % 360f + 360f) % 360f
+                    // 每跨一格响一声「哒」，转慢了自己就稀了
+                    val ticker = launch {
+                        var lastIdx = -1
+                        var lastAngle = rotation.value
+                        while (isActive) {
+                            withFrameNanos { }
+                            val angle = rotation.value
+                            val idx = ((((-angle / sweep) % n) + n) % n).toInt()
+                            val step = kotlin.math.abs(angle - lastAngle)
+                            lastAngle = angle
+                            if (lastIdx != -1 && idx != lastIdx) {
+                                WheelSound.tick((step / (sweep * 0.5f)).coerceIn(0.15f, 1f))
+                            }
+                            lastIdx = idx
+                        }
+                    }
+                    rotation.animateTo(
+                        rotation.value + 360f * 5 + delta,
+                        animationSpec = tween(
+                            durationMillis = 4600,
+                            easing = CubicBezierEasing(0.06f, 0.78f, 0.08f, 1f),
+                        ),
+                    )
+                    ticker.cancel()
+                    result = r
+                    info = info?.copy(points = r.points, tickets = r.tickets)
+                }
+                .onFailure { err = it.message }
+            spinning = false
+        }
+    }
+
+    fun checkin() {
+        val t = session?.token ?: run { onNeedLogin(); return }
+        scope.launch {
+            runCatching { Api.lotteryCheckin(t) }
+                .onSuccess { r ->
+                    info = info?.copy(points = r.points, canCheckin = false)
+                    err = "签到成功，+${r.reward} 积分"
+                }
+                .onFailure { err = it.message }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        GameBg(RemoteAssets.wheelBg, Color(0xFF0C1120), InkBg)
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            LotteryHeader(
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+                onClose = onClose,
+            )
+
+            if (session == null) {
+                LoginPrompt(onNeedLogin)
+                return@Column
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ModeChip(
+                    title = "免费 · 积分",
+                    sub = "每次 ${info?.free?.cost ?: 0} 积分",
+                    selected = mode == "free",
+                    modifier = Modifier.weight(1f),
+                ) { if (!spinning) mode = "free" }
+                ModeChip(
+                    title = "收费 · 抽奖券",
+                    sub = "每次 ${info?.paid?.cost ?: 0} 张券",
+                    selected = mode == "paid",
+                    modifier = Modifier.weight(1f),
+                ) { if (!spinning) mode = "paid" }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            WinnerTicker(info?.winners.orEmpty())
+
+            Spacer(Modifier.weight(1f))
+
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Wheel(
+                        items = wheel?.items ?: emptyList(),
+                        rotation = { rotation.value },
+                        spinning = spinning,
+                        onSpin = { spin() },
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    if (mode == "free") {
+                        val can = info?.canCheckin == true
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (can) Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF)))
+                                    else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.06f)))
+                                )
+                                .border(
+                                    1.dp,
+                                    if (can) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .clickable(enabled = can) { checkin() }
+                                .padding(horizontal = 22.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (can) "签到领 ${info?.checkinReward ?: 0} 积分" else "今日已签到",
+                                color = if (can) Color.White else Color.White.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (err != null) {
+                Text(
+                    err!!,
+                    color = if (err!!.startsWith("签到成功")) Color(0xFF6BE39B) else Color(0xFFFF8A8A),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
+                )
+            } else {
+                Spacer(Modifier.height(30.dp))
+            }
+        }
+
+        result?.let { r ->
+            ResultDialog(r) { result = null }
+        }
+
+    }
+}
+
+@Composable
+private fun LotteryHeader(points: Int, tickets: Int, onClose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "返回",
+            tint = Color.White,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .clickable { onClose() }
+                .padding(8.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("幸运转盘", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(" ✦", color = Golden, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        BalancePill("积分", points, Golden)
+        Spacer(Modifier.width(8.dp))
+        BalancePill("券", tickets, Color(0xFF9BE7FF))
+    }
+}
+
+@Composable
+private fun BalancePill(label: String, value: Int, color: Color) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, color.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = color.copy(alpha = 0.8f), fontSize = 10.5.sp)
+        Spacer(Modifier.width(5.dp))
+        Text(value.toString(), color = color, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun LoginPrompt(onNeedLogin: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(30.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("登录后才能抽奖", color = Color.White, fontSize = 15.sp)
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "去登录",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
+                .clickable { onNeedLogin() }
+                .padding(horizontal = 24.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun ModeChip(title: String, sub: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                if (selected) Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF)))
+                else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.03f)))
+            )
+            .border(
+                1.dp,
+                if (selected) Color.White.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.09f),
+                RoundedCornerShape(16.dp),
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(
+            sub,
+            color = Color.White.copy(alpha = if (selected) 0.9f else 0.45f),
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
+private fun Wheel(
+    items: List<LotteryPrize>,
+    rotation: () -> Float,
+    spinning: Boolean,
+    onSpin: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val labelSize = with(density) { 12.5.sp.toPx() }
+    val glow = rememberInfiniteTransition(label = "wheelGlow").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
+        label = "glow",
+    )
+    val labelPaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.WHITE
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+            setShadowLayer(4f, 0f, 1.5f, android.graphics.Color.argb(200, 0, 0, 0))
+        }
+    }
+
+    Box(Modifier.size(330.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension / 2f - 26.dp.toPx()
+            val n = items.size
+            val g = glow.value
+            val rot = rotation()
+
+            // 外圈光晕
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x66F86FB6).copy(alpha = 0.25f + 0.25f * g), Color.Transparent),
+                    center = Offset(cx, cy),
+                    radius = r + 40.dp.toPx(),
+                ),
+                radius = r + 40.dp.toPx(),
+                center = Offset(cx, cy),
+            )
+
+            // 外圈渐变环
+            drawCircle(
+                brush = Brush.sweepGradient(listOf(Color(0xFFF86FB6), Color(0xFF8B6CFF), Color(0xFF3FD0FF), Color(0xFFFFB25E), Color(0xFFF86FB6))),
+                radius = r + 14.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 10.dp.toPx()),
+            )
+            drawCircle(color = Color(0xFF0A0F1A), radius = r + 7.dp.toPx(), center = Offset(cx, cy))
+            drawCircle(color = Color(0xFF141B29), radius = r + 3.dp.toPx(), center = Offset(cx, cy))
+
+            // 灯珠
+            for (i in 0 until 16) {
+                val a = Math.toRadians((i * 22.5 - 90.0))
+                val pr = r + 8.dp.toPx()
+                val px = cx + pr * cos(a).toFloat()
+                val py = cy + pr * sin(a).toFloat()
+                val lit = ((i + (rot / 22.5).toInt()) % 2 == 0)
+                drawCircle(
+                    color = if (lit) Color(0xFFFFF1B8) else Color(0x66FFFFFF),
+                    radius = 2.6.dp.toPx(),
+                    center = Offset(px, py),
+                )
+            }
+
+            if (n > 0) {
+                val sweep = 360f / n
+                rotate(rot, pivot = Offset(cx, cy)) {
+                    for (i in 0 until n) {
+                        val start = -90f + i * sweep
+                        val base = WheelColors[i % WheelColors.size]
+                        drawArc(
+                            brush = Brush.linearGradient(
+                                colors = listOf(base.copy(alpha = 0.92f), base.copy(alpha = 0.62f)),
+                                start = Offset(cx - r, cy - r),
+                                end = Offset(cx + r, cy + r),
+                            ),
+                            startAngle = start,
+                            sweepAngle = sweep,
+                            useCenter = true,
+                            topLeft = Offset(cx - r, cy - r),
+                            size = Size(r * 2, r * 2),
+                        )
+                        // 内高光
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.10f),
+                            startAngle = start,
+                            sweepAngle = sweep * 0.5f,
+                            useCenter = true,
+                            topLeft = Offset(cx - r, cy - r),
+                            size = Size(r * 2, r * 2),
+                        )
+                        // 分隔线
+                        val rad = Math.toRadians(start.toDouble())
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.22f),
+                            start = Offset(cx, cy),
+                            end = Offset(cx + r * cos(rad).toFloat(), cy + r * sin(rad).toFloat()),
+                            strokeWidth = 1.2.dp.toPx(),
+                        )
+                    }
+                }
+
+                // 文字永远正着
+                drawIntoCanvas { canvas ->
+                    labelPaint.textSize = labelSize
+                    for (i in 0 until n) {
+                        val mid = -90f + i * sweep + sweep / 2f
+                        val rad = Math.toRadians((mid + rot).toDouble())
+                        val lx = cx + (r * 0.62f) * cos(rad).toFloat()
+                        val ly = cy + (r * 0.62f) * sin(rad).toFloat()
+                        val raw = items[i].name
+                        val label = if (raw.length > 6) raw.take(6) + "…" else raw
+                        canvas.nativeCanvas.drawText(label, lx, ly + labelSize * 0.35f, labelPaint)
+                    }
+                }
+            }
+
+            // 指针
+            val tipY = cy - r - 6.dp.toPx()
+            val p = Path().apply {
+                moveTo(cx, tipY + 18.dp.toPx())
+                lineTo(cx - 13.dp.toPx(), tipY - 6.dp.toPx())
+                lineTo(cx + 13.dp.toPx(), tipY - 6.dp.toPx())
+                close()
+            }
+            drawPath(p, Brush.linearGradient(listOf(Color(0xFFFF9DC4), Color(0xFFFF5C7A))))
+            drawCircle(
+                color = Color.White.copy(alpha = 0.85f),
+                radius = 3.dp.toPx(),
+                center = Offset(cx, tipY + 2.dp.toPx()),
+            )
+        }
+
+        // 中间按钮
+        Box(
+            Modifier
+                .size(92.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color(0xFF8B6CFF), Color(0xFF5B47C9), Color(0xFF2E2A6B)),
+                    )
+                )
+                .border(3.dp, Color(0xFF0A0F1A), CircleShape)
+                .clickable(enabled = !spinning && items.isNotEmpty()) { onSpin() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (spinning) "抽奖中" else "抽奖",
+                    color = Color.White,
+                    fontSize = if (spinning) 13.sp else 16.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                if (!spinning) {
+                    Text("✦", color = Golden, fontSize = 9.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultDialog(r: LotteryResult, onClose: () -> Unit) {
+    val good = r.kind != "none"
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val progress by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 380f),
+        label = "resultIn",
+    )
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f * progress)).clickable { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .enterScale(progress)
+                .padding(28.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF1B2233), Color(0xFF111726))))
+                .border(
+                    1.5.dp,
+                    Brush.linearGradient(listOf(Color(0xFFF86FB6), Color(0xFF3FD0FF))),
+                    RoundedCornerShape(24.dp),
+                )
+                .clickable { }
+                .padding(horizontal = 32.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                if (good) "✦ 恭喜中奖 ✦" else "再接再厉",
+                color = if (good) Golden else Color.White.copy(alpha = 0.65f),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                r.name,
+                color = Color.White,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                textAlign = TextAlign.Center,
+            )
+            if (r.kind == "physical") {
+                Spacer(Modifier.height(8.dp))
+                Text("实物奖品，截图找客服领取", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+            }
+            if (r.code.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                CodeChip(r.code)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "收下",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
+                    .clickable { onClose() }
+                    .padding(horizontal = 34.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+/** 弹簧缩放入场 */
+private fun Modifier.enterScale(p: Float): Modifier = this.graphicsLayer {
+    val s = 0.86f + 0.14f * p
+    scaleX = s
+    scaleY = s
+    alpha = p.coerceIn(0f, 1f)
+}

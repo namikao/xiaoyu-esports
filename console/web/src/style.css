@@ -1,0 +1,145 @@
+:root {
+  --xy-bg: #070b14;
+  --xy-card: rgba(20, 28, 44, 0.72);
+  --xy-border: rgba(120, 170, 255, 0.14);
+  --xy-cyan: #2fd8ff;
+  --xy-blue: #2e6bff;
+  --xy-text: #e9eefc;
+  --xy-sub: #8b98b4;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 15% 0%, rgba(46, 107, 255, 0.18), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(47, 216, 255, 0.12), transparent 55%),
+    var(--xy-bg);
+  color: var(--xy-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+.arco-layout,
+.arco-layout-sider,
+.arco-layout-header,
+.arco-layout-content {
+  background: transparent !important;
+}
+
+.xy-card {
+  background: var(--xy-card);
+  border: 1px solid var(--xy-border);
+  border-radius: 18px;
+  backdrop-filter: blur(14px);
+  padding: 20px;
+}
+
+.xy-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  margin: 0;
+}
+
+.xy-sub {
+  color: var(--xy-sub);
+  font-size: 12.5px;
+  margin: 6px 0 0;
+  line-height: 1.7;
+}
+
+.xy-grad-text {
+  background: linear-gradient(120deg, var(--xy-cyan), #7aa2ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.xy-slot {
+  border: 1px dashed rgba(120, 170, 255, 0.28);
+  border-radius: 14px;
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: rgba(8, 13, 24, 0.6);
+}
+
+.xy-slot img {
+  width: 100%;
+  height: 170px;
+  object-fit: contain;
+  display: block;
+}
+
+.xy-slot.cover img {
+  object-fit: cover;
+}
+
+.xy-empty {
+  color: var(--xy-sub);
+  font-size: 12.5px;
+  text-align: center;
+  padding: 12px;
+}
+
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.media-item {
+  background: var(--xy-card);
+  border: 1px solid var(--xy-border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.media-item img {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  display: block;
+  background: #0a1120;
+}
+
+.media-meta {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--xy-sub);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.media-name {
+  color: var(--xy-text);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arco-menu-item.arco-menu-selected {
+  background: linear-gradient(90deg, rgba(46, 107, 255, 0.35), rgba(47, 216, 255, 0.12)) !important;
+  color: #fff !important;
+}
+
+.arco-table,
+.arco-table-th,
+.arco-table-td {
+  background: transparent !important;
+}
+
+.arco-card {
+  background: var(--xy-card) !important;
+  border: 1px solid var(--xy-border) !important;
+  border-radius: 16px !important;
+}

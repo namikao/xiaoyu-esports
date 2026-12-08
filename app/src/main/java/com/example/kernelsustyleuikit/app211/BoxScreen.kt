@@ -1,0 +1,1170 @@
+package com.example.kernelsustyleuikit.app211
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint as APaint
+import android.graphics.Path as AndroidPath
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** 盲盒页开关，客服页右上角菜单里点开 */
+object BoxState {
+    var open by mutableStateOf(false)
+}
+
+internal val Ink = Color(0xFF1D1D1F)
+internal val Ink2 = Color(0xFF5C5C66)
+internal val BlueA = Color(0xFF0A6BDF)
+internal val BlueB = Color(0xFF335BCB)
+
+@Composable
+fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
+    BackHandler { onClose() }
+
+    var info by remember { mutableStateOf<BoxInfo?>(null) }
+    var stage by remember { mutableStateOf<BoxOpened?>(null) }
+    var hiddenNo by remember { mutableIntStateOf(-1) }
+    var loading by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var soundOn by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
+    LightSystemBars()
+
+    DisposableEffect(Unit) {
+        WheelSound.init(ctx)
+        onDispose { WheelSound.release() }
+    }
+
+    fun load() {
+        val t = session?.token ?: return
+        scope.launch {
+            runCatching { Api.boxInfo(t) }
+                .onSuccess { info = it; err = null }
+                .onFailure { err = it.message }
+        }
+    }
+
+    LaunchedEffect(session?.token) { load() }
+
+    fun openBox(no: Int) {
+        val s = session ?: run { onNeedLogin(); return }
+        if (loading) return
+        loading = true
+        err = null
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (soundOn) WheelSound.boxOpen()
+        scope.launch {
+            runCatching { Api.boxOpen(s.token, no) }
+                .onSuccess { r ->
+                    hiddenNo = no
+                    stage = r
+                    if (soundOn && r.kind != "none") WheelSound.win()
+                    runCatching { Api.boxInfo(s.token) }.onSuccess { info = it }
+                }
+                .onFailure { err = it.message }
+            loading = false
+        }
+    }
+
+    fun randomOpen() {
+        val slots = info?.slots.orEmpty().filter { !it.opened }
+        if (slots.isEmpty()) {
+            err = "本轮盒子都被拆完啦，等下一轮"
+            return
+        }
+        openBox(slots.random().no)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (sky != null) {
+            Image(
+                bitmap = sky.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF8CC8F0), Color(0xFFEBC9D8)))))
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.16f)),
+                ),
+            ),
+        )
+
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            AppTopBar(soundOn = soundOn, onBack = onClose, onSound = { soundOn = !soundOn })
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Spacer(Modifier.height(4.dp))
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .shadow(26.dp, RoundedCornerShape(30.dp), clip = false)
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0xFFFDFDFF).copy(alpha = 0.96f),
+                                0.45f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
+                                1f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
+                            ),
+                        ),
+                ) {
+                    Stage(
+                        info = info,
+                        hiddenNo = hiddenNo,
+                        loading = loading,
+                        sky = sky,
+                        onPick = { openBox(it) },
+                    )
+                    InfoSheet(
+                        info = info,
+                        loggedIn = session != null,
+                        loading = info == null && err == null,
+                        err = err,
+                        onLogin = onNeedLogin,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                DetailsCard(info)
+                Spacer(Modifier.height(112.dp))
+            }
+        }
+
+        Dock(
+            info = info,
+            loggedIn = session != null,
+            loading = loading,
+            onClick = { if (session == null) onNeedLogin() else randomOpen() },
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+        )
+
+        stage?.let { r ->
+            ResultOverlay(
+                r = r,
+                onDone = {
+                    stage = null
+                    hiddenNo = -1
+                },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LightSystemBars() {
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        val c = view.context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
+        c?.isAppearanceLightStatusBars = true
+        c?.isAppearanceLightNavigationBars = true
+        onDispose {
+            c?.isAppearanceLightStatusBars = false
+            c?.isAppearanceLightNavigationBars = false
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+internal fun AppTopBar(soundOn: Boolean, onBack: () -> Unit, onSound: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .height(40.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .clickable { onBack() }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = BlueA, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("返回", color = BlueA, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable { onSound() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (soundOn) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                contentDescription = "音效",
+                tint = BlueA,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 盒子网格
+
+private data class BoxGeom(
+    val no: Int,
+    val x: Float,
+    val y: Float,
+    val size: Float,
+) {
+    val imgLeft get() = x - size * 0.56f
+    val imgTop get() = y - size * 1.22f
+    val imgW get() = size * 1.52f
+    val imgH get() = size * 1.83f
+}
+
+private fun layoutBoxes(count: Int, w: Float, h: Float): List<BoxGeom> {
+    if (count <= 0) return emptyList()
+    val cols = if (count <= 9) 3 else if (count <= 16) 4 else 5
+    val rows = ceil(count.toFloat() / cols).toInt()
+    val inset = max(8f, min(w, h) * 0.05f)
+    val availW = w - inset * 2
+    val availH = h - inset * 2
+    val size = min(
+        availW / (cols * 1.32f + (cols - 1) * 0.24f),
+        availH / (rows * 1.32f + (rows - 1) * 0.24f),
+    ).coerceAtMost(150f)
+    val step = size * 1.56f
+    val gridW = cols * step - size * 0.24f
+    val gridH = rows * step - size * 0.24f
+    val baseX = inset + (availW - gridW) / 2f + size * 0.66f
+    val baseY = inset + (availH - gridH) / 2f + size * 0.66f
+    return (0 until count).map { i ->
+        val row = i / cols
+        val col = i % cols
+        val inRow = if (row == rows - 1) count - cols * (rows - 1) else cols
+        val rowShift = (cols - inRow) * step / 2f
+        BoxGeom(i + 1, baseX + rowShift + col * step, baseY + row * step, size)
+    }
+}
+
+@Composable
+private fun Stage(
+    info: BoxInfo?,
+    hiddenNo: Int,
+    loading: Boolean,
+    sky: Bitmap?,
+    onPick: (Int) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val slots = info?.slots.orEmpty()
+    val arts by produceState<Pair<Bitmap?, Bitmap?>>(Pair(null, null)) {
+        value = withContext(Dispatchers.IO) {
+            BoxImage.get(ctx, false) to BoxImage.get(ctx, true)
+        }
+    }
+    val closed = arts.first
+    val opened = arts.second
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(slots.size) {
+        enter.snapTo(0f)
+        enter.animateTo(1f, tween(520))
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stageH = maxWidth * (432f / 358f)
+        val emptyTextPx = with(androidx.compose.ui.platform.LocalDensity.current) { 13.dp.toPx() }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(stageH)
+                .pointerInput(info, loading) {
+                    detectTapGestures { off ->
+                        if (loading || info == null) return@detectTapGestures
+                        val geoms = layoutBoxes(slots.size, size.width.toFloat(), size.height.toFloat())
+                        val hit = geoms.firstOrNull {
+                            val half = it.size * 0.5f
+                            off.x >= it.x - half && off.x <= it.x + half &&
+                                off.y >= it.y - it.size * 0.55f && off.y <= it.y + it.size * 0.55f
+                        }
+                        if (hit != null) {
+                            val slot = slots.getOrNull(hit.no - 1)
+                            if (slot != null && !slot.opened) onPick(slot.no)
+                        }
+                    }
+                },
+        ) {
+            drawIntoCanvas { composeCanvas ->
+                val c = composeCanvas.nativeCanvas
+                val w = size.width
+                val h = size.height
+                val p = enter.value
+
+                if (sky != null) {
+                    val scale = max(w / sky.width, h / sky.height)
+                    val sw = (w / scale).roundToInt().coerceAtMost(sky.width)
+                    val sh = (h / scale).roundToInt().coerceAtMost(sky.height)
+                    val sx = (sky.width - sw) / 2
+                    val sy = (sky.height - sh) / 2
+                    c.drawBitmap(sky, Rect(sx, sy, sx + sw, sy + sh), RectF(0f, 0f, w, h), smoothPaint())
+                }
+
+                val veil = APaint().apply {
+                    shader = RadialGradient(
+                        w * 0.5f, h * 0.4f, max(w, h) * 0.78f,
+                        intArrayOf(0x00000000, 0x24FFFFFF), floatArrayOf(0.5f, 1f), Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, 0f, w, h, veil)
+                val wash = APaint().apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        intArrayOf(0x0AFFFFFF, 0x00FFFFFF, 0x10FFFFFF), null, Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, 0f, w, h, wash)
+                val foot = APaint().apply {
+                    shader = LinearGradient(
+                        0f, h * 0.78f, 0f, h,
+                        intArrayOf(0x00FFFFFF, 0x30FFFFFF), null, Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, h * 0.78f, w, h, foot)
+
+                val geoms = layoutBoxes(slots.size, w, h)
+                if (geoms.isEmpty()) {
+                    val tp = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xAA4A4A55.toInt()
+                        textSize = emptyTextPx
+                        textAlign = APaint.Align.CENTER
+                    }
+                    c.drawText("正在准备盲盒…", w / 2f, h / 2f, tp)
+                    return@drawIntoCanvas
+                }
+
+                // 每行的玻璃层板
+                val rows = geoms.groupBy { it.y }
+                rows.values.forEach { row ->
+                    val s = row.first().size
+                    val left = row.minOf { it.x } - s * 0.95f
+                    val right = row.maxOf { it.x } + s * 0.95f + s * 0.40f
+                    val top = row.first().y + s * 0.55f
+                    val ph = s * 0.22f
+                    val r = max(2f, ph * 0.22f)
+
+                    val shadow = APaint(APaint.ANTI_ALIAS_FLAG).apply { color = 0x1C0A081E }
+                    c.drawRoundRect(left, top + ph * 0.55f, right, top + ph * 1.7f, r, r, shadow)
+
+                    // 台面的后半截，制造厚度
+                    val depth = s * 0.10f
+                    val topPlane = AndroidPath().apply {
+                        moveTo(left, top)
+                        lineTo(right, top)
+                        lineTo(right - depth, top - depth)
+                        lineTo(left - depth, top - depth)
+                        close()
+                    }
+                    c.drawPath(topPlane, APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, top - depth, 0f, top,
+                            intArrayOf(0x0FFFFFFF, 0x2EFFFFFF), null, Shader.TileMode.CLAMP,
+                        )
+                    })
+
+                    val bar = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, top, 0f, top + ph,
+                            intArrayOf(0x9EFFFFFF.toInt(), 0x47BECDFF, 0x2EFFFFFF, 0xCCFFFFFF.toInt()),
+                            floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP,
+                        )
+                    }
+                    c.drawRoundRect(left, top, right, top + ph, r, r, bar)
+
+                    val line = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xF2FFFFFF.toInt()
+                        strokeWidth = max(1f, ph * 0.14f)
+                    }
+                    c.drawLine(left + r, top + line.strokeWidth / 2f, right - r, top + line.strokeWidth / 2f, line)
+                    val bottomLine = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                        color = 0x99FFFFFF.toInt()
+                        strokeWidth = max(1f, ph * 0.10f)
+                    }
+                    c.drawLine(left + r, top + ph - bottomLine.strokeWidth / 2f, right - r, top + ph - bottomLine.strokeWidth / 2f, bottomLine)
+                }
+
+                val numPaint = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                    textAlign = APaint.Align.CENTER
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    color = 0xFF2A2540.toInt()
+                }
+                val dot = APaint(APaint.ANTI_ALIAS_FLAG).apply { color = 0xF7FFFFFF.toInt() }
+                val ring = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                    style = APaint.Style.STROKE
+                    color = 0x5A2A2540
+                }
+                val bmp = smoothPaint()
+
+                geoms.forEachIndexed { index, g ->
+                    val slot = slots.getOrNull(index) ?: return@forEachIndexed
+                    val shown = (p * 1.35f - index * 0.022f).coerceIn(0f, 1f)
+                    if (shown <= 0f) return@forEachIndexed
+                    if (slot.no == hiddenNo) return@forEachIndexed
+
+                    bmp.alpha = ((if (loading) 0.85f else 1f) * shown * 255).toInt()
+                    val bitmap = if (slot.opened) opened else closed
+                    if (bitmap != null) {
+                        c.drawBitmap(bitmap, null, RectF(g.imgLeft, g.imgTop, g.imgLeft + g.imgW, g.imgTop + g.imgH), bmp)
+                    }
+                    bmp.alpha = 255
+
+                    val cx = g.x
+                    val cy = g.y + g.size * 0.08f
+                    val radius = g.size * 0.18f
+                    dot.alpha = (shown * 255).toInt()
+                    ring.alpha = (shown * 255).toInt()
+                    numPaint.alpha = (shown * 255).toInt()
+                    c.drawCircle(cx, cy, radius, dot)
+                    ring.strokeWidth = max(1f, g.size * 0.028f)
+                    c.drawCircle(cx, cy, radius, ring)
+                    numPaint.textSize = radius * 1.12f
+                    c.drawText(
+                        (slot.no + 1).toString(),
+                        cx,
+                        cy - (numPaint.ascent() + numPaint.descent()) / 2f,
+                        numPaint,
+                    )
+                }
+                dot.alpha = 255
+                ring.alpha = 255
+                numPaint.alpha = 255
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 信息区
+
+@Composable
+private fun InfoSheet(
+    info: BoxInfo?,
+    loggedIn: Boolean,
+    loading: Boolean,
+    err: String?,
+    onLogin: () -> Unit,
+) {
+    val total = info?.total ?: 0
+    val left = if (info != null) max(0, info.total - info.opened) else 0
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.30f),
+                    0.5f to Color.White.copy(alpha = 0.04f),
+                    1f to Color.Transparent,
+                ),
+            )
+            .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LittlePill(Icons.Rounded.Inventory2, "盲盒")
+            LittlePill(Icons.Rounded.AccessTime, "无结束时间", green = true)
+        }
+
+        if (info?.hidden == true) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF7C4DFF), Color(0xFFA855F7))))
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("含隐藏款", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Text(
+            "潮玩盲盒",
+            color = Ink,
+            fontSize = 27.sp,
+            lineHeight = 33.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
+        )
+
+        if (loading) {
+            Text("正在加载…", color = Ink2, fontSize = 13.sp)
+        }
+
+        RoundCard(info = info, total = total, left = left)
+
+        if (!loggedIn) {
+            Text(
+                "登录后才能拆盲盒",
+                color = Ink.copy(alpha = 0.55f),
+                fontSize = 13.sp,
+                modifier = Modifier.clickable { onLogin() },
+            )
+        }
+
+        if (err != null) {
+            Text(err, color = Color(0xFFD33A4A), fontSize = 12.5.sp)
+        }
+    }
+}
+
+@Composable
+internal fun LittlePill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    green: Boolean = false,
+) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (green) Color(0xFFE7F4EC) else Color.White.copy(alpha = 0.64f))
+            .border(
+                1.dp,
+                if (green) Color(0xFF3AA768).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f),
+                RoundedCornerShape(999.dp),
+            )
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            null,
+            tint = if (green) Color(0xFF23824F) else Ink,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text,
+            color = if (green) Color(0xFF23824F) else Ink,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun RoundCard(info: BoxInfo?, total: Int, left: Int) {
+    val progress = if (total > 0) info!!.opened.toFloat() / total else 0f
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.34f))
+            .border(1.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+            .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("第 ${info?.roundId?.takeIf { it > 0 } ?: 1} 轮", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("剩 ", color = Ink2, fontSize = 13.sp)
+            Text("$left", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(" / $total 盒", color = Ink2, fontSize = 13.sp)
+        }
+        RoundProgress(progress)
+        if (info?.hidden == true) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "本轮含隐藏款，拆到才知道是哪一盒",
+                    color = Ink,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Lock, null, tint = Ink.copy(alpha = 0.4f), modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "本轮剩余内容不公开，概率见活动规则",
+                color = Ink.copy(alpha = 0.55f),
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoundProgress(progress: Float) {
+    Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+        val h = size.height
+        val barH = 6.dp.toPx()
+        val y = (h - barH) / 2f
+        val r = barH / 2f
+        drawRoundRect(
+            color = Color(0xFFDDE3EC),
+            topLeft = Offset(0f, y),
+            size = androidx.compose.ui.geometry.Size(size.width, barH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+        )
+        val fillW = (size.width * progress.coerceIn(0f, 1f)).coerceAtLeast(barH)
+        drawRoundRect(
+            brush = Brush.horizontalGradient(listOf(Color(0xFF44A3FF), Color(0xFF146FE8))),
+            topLeft = Offset(0f, y),
+            size = androidx.compose.ui.geometry.Size(fillW, barH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+        )
+        drawCircle(Color.White, radius = 5.5.dp.toPx(), center = Offset(fillW, h / 2f))
+        drawCircle(
+            color = Color(0xFF146FE8).copy(alpha = 0.25f),
+            radius = 5.5.dp.toPx(),
+            center = Offset(fillW, h / 2f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()),
+        )
+    }
+}
+
+@Composable
+private fun DetailsCard(info: BoxInfo?) {
+    val cost = info?.cost ?: 1
+    val total = info?.total ?: 0
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.82f))
+            .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Info, null, tint = Color(0xFF2C6FD6), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("活动详情", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("完整规则", color = Color(0xFF2C6FD6), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF2C6FD6), modifier = Modifier.size(14.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "每轮 $total 个盲盒，拆到哪个全看运气。\n" +
+                "每拆 1 盒消耗 $cost 张抽奖券，积分和抽奖券直接到账。\n" +
+                "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
+                "盒子拆完自动开下一轮，理性消费，量力而行。",
+            color = Ink.copy(alpha = 0.82f),
+            fontSize = 13.5.sp,
+            lineHeight = 22.sp,
+        )
+    }
+}
+
+// ------------------------------------------------------------------ 底部按钮
+
+@Composable
+private fun Dock(
+    info: BoxInfo?,
+    loggedIn: Boolean,
+    loading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cost = info?.cost ?: 1
+    val tickets = info?.tickets ?: 0
+    val left = if (info != null) max(0, info.total - info.opened) else 0
+    Box(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = 0.70f))
+                .padding(5.dp),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
+                    .clickable(enabled = !loading) { onClick() },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(Modifier.width(20.dp))
+                Icon(Icons.Rounded.Inventory2, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        when {
+                            !loggedIn -> "登录后拆盲盒"
+                            left <= 0 -> "本轮已拆完"
+                            else -> "随机拆一个盲盒"
+                        },
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (loggedIn) "消耗 $cost 张抽奖券 · 余 $tickets 张" else "登录就能开拆",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(44.dp))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 开盒结果
+
+@Composable
+private fun ResultOverlay(r: BoxOpened, onDone: () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    val p = remember { Animatable(0f) }
+    val ctx = LocalContext.current
+    val openBmp = remember { BoxImage.get(ctx, true) }
+    val card = remember { loadAssetBitmap(ctx, "box-inside.webp") }
+    val good = r.kind != "none"
+
+    LaunchedEffect(Unit) {
+        p.animateTo(1f, tween(420))
+        shown = true
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF1D1630).copy(alpha = 0.42f * p.value))
+            .clickable(enabled = shown) { onDone() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(24.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xFFFBFBFD))
+                .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
+                .clickable { }
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                if (good) "恭喜拆中" else "谢谢参与",
+                color = if (good) Ink else Ink2,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (openBmp != null) {
+                Image(
+                    bitmap = openBmp.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.width(132.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            } else if (card != null) {
+                Image(bitmap = card.asImageBitmap(), contentDescription = null, modifier = Modifier.size(120.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                r.name,
+                color = Ink,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            if (r.kind == "physical") {
+                Spacer(Modifier.height(6.dp))
+                Text("实物奖品，截图找客服领取", color = Ink2, fontSize = 12.sp)
+            }
+            if (r.code.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                LightCodeChip(r.code)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                if (good) "收下" else "再来一个",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
+                    .clickable { onDone() }
+                    .padding(horizontal = 44.dp, vertical = 13.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LightCodeChip(code: String) {
+    val ctx = LocalContext.current
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFF0F1F6))
+            .clickable {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("卡密", code))
+                android.widget.Toast.makeText(ctx, "卡密已复制", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            code,
+            color = Ink,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(190.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("复制", color = Color(0xFF146FE8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+// ------------------------------------------------------------------ 盒子贴图
+
+private fun smoothPaint(): APaint = APaint(APaint.ANTI_ALIAS_FLAG or APaint.FILTER_BITMAP_FLAG)
+
+internal fun loadAssetBitmap(ctx: Context, name: String): Bitmap? = runCatching {
+    ctx.assets.open("box/$name").use { BitmapFactory.decodeStream(it) }
+}.getOrNull()
+
+/**
+ * 直接复刻活动页的礼盒贴图：
+ * 盒身 = box-wrap 的第一格纹理，盒盖 = box-lid 的透视梯形，开盒 = 倾斜盖子。
+ */
+private object BoxImage {
+    private var closed: Bitmap? = null
+    private var opened: Bitmap? = null
+    private var loaded = false
+
+    fun get(ctx: Context, open: Boolean): Bitmap? {
+        ensure(ctx)
+        return if (open) opened else closed
+    }
+
+    @Synchronized
+    private fun ensure(ctx: Context) {
+        if (loaded) return
+        loaded = true
+        val wrapFull = loadAssetBitmap(ctx, "box-wrap.webp") ?: return
+        val wrap = Bitmap.createBitmap(wrapFull, 0, 0, wrapFull.width / 4, wrapFull.height)
+        wrapFull.recycle()
+        val lid = loadAssetBitmap(ctx, "box-lid.webp") ?: return
+        val inside = loadAssetBitmap(ctx, "box-inside.webp") ?: return
+        closed = render(340f, false, wrap, lid, inside)
+        opened = render(340f, true, wrap, lid, inside)
+    }
+
+    private fun render(size: Float, open: Boolean, wrap: Bitmap, lid: Bitmap, inside: Bitmap): Bitmap {
+        val fw = size
+        val fh = size * 1.10f
+        val dx = size * 0.40f
+        val dy = -size * 0.13f
+        val lidH = size * 0.48f
+        val m = size * 0.06f
+        val w = (fw + dx + m * 2f).roundToInt()
+        val ih = (fh - dy + lidH + m * 2f).roundToInt()
+        val bmp = Bitmap.createBitmap(w, ih, Bitmap.Config.ARGB_8888)
+        val c = AndroidCanvas(bmp)
+        val fx = m
+        val fy = m - dy + lidH
+        val tex = smoothPaint()
+        val stroke = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+            style = APaint.Style.STROKE
+            strokeWidth = max(1f, size * 0.011f)
+            color = 0xCCFFFFFF.toInt()
+        }
+
+        val topPath = AndroidPath().apply {
+            moveTo(fx, fy)
+            lineTo(fx + fw, fy)
+            lineTo(fx + fw + dx, fy + dy)
+            lineTo(fx + dx, fy + dy)
+            close()
+        }
+        val sidePath = AndroidPath().apply {
+            moveTo(fx + fw, fy)
+            lineTo(fx + fw + dx, fy + dy)
+            lineTo(fx + fw + dx, fy + dy + fh)
+            lineTo(fx + fw, fy + fh)
+            close()
+        }
+        val frontPath = AndroidPath().apply {
+            addRoundRect(RectF(fx, fy, fx + fw, fy + fh), fw * 0.045f, fw * 0.045f, AndroidPath.Direction.CW)
+        }
+
+        fun quadPaint(bitmap: Bitmap, dst: FloatArray, alpha: Int = 255): APaint {
+            val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val src = floatArrayOf(
+                0f, 0f,
+                bitmap.width.toFloat(), 0f,
+                bitmap.width.toFloat(), bitmap.height.toFloat(),
+                0f, bitmap.height.toFloat(),
+            )
+            val matrix = Matrix()
+            matrix.setPolyToPoly(src, 0, dst, 0, 4)
+            shader.setLocalMatrix(matrix)
+            return APaint(APaint.ANTI_ALIAS_FLAG or APaint.FILTER_BITMAP_FLAG).apply {
+                this.shader = shader
+                this.alpha = alpha
+            }
+        }
+
+        if (open) {
+            // 掀开的盖子：立在盒子后方
+            val backY = fy + dy
+            val lidPanel = AndroidPath().apply {
+                moveTo(fx + dx, backY)
+                lineTo(fx + dx + fw, backY)
+                lineTo(fx + dx + fw + fw * 0.06f, backY - lidH)
+                lineTo(fx + dx - fw * 0.10f, backY - lidH)
+                close()
+            }
+            c.save()
+            c.clipPath(lidPanel)
+            val lidPaint = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, backY - lidH, 0f, backY,
+                    intArrayOf(0xFFF8F5FF.toInt(), 0xFFE3DDF0.toInt(), 0xFFCFC7E2.toInt()),
+                    null, Shader.TileMode.CLAMP,
+                )
+            }
+            c.drawRect(fx, backY - lidH, fx + fw * 2f, backY, lidPaint)
+            val lidShade = APaint().apply {
+                shader = LinearGradient(
+                    0f, backY - lidH * 0.35f, 0f, backY,
+                    intArrayOf(0x00000000, 0x2A4A3D66), null, Shader.TileMode.CLAMP,
+                )
+            }
+            c.drawRect(fx, backY - lidH, fx + fw * 2f, backY, lidShade)
+            c.restore()
+            c.drawPath(lidPanel, stroke)
+            // 盖子顶边的一线珍珠光
+            val edge = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                color = 0xE6FFFFFF.toInt()
+                strokeWidth = max(1f, size * 0.018f)
+            }
+            c.drawLine(fx + dx - fw * 0.10f, backY - lidH, fx + dx + fw + fw * 0.06f, backY - lidH, edge)
+        }
+
+        // 右侧面
+        val sideDst = floatArrayOf(
+            fx + fw, fy,
+            fx + fw + dx, fy + dy,
+            fx + fw + dx, fy + dy + fh,
+            fx + fw, fy + fh,
+        )
+        c.drawPath(sidePath, quadPaint(wrap, sideDst))
+        c.drawPath(sidePath, APaint().apply { color = 0x141A1430 })
+        c.save()
+        c.clipPath(sidePath)
+        val sideShade = APaint().apply {
+            shader = LinearGradient(
+                fx + fw, fy, fx + fw + dx, fy,
+                intArrayOf(0x0A000000, 0x3A1A1430), null, Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(fx + fw, fy + dy, fx + fw + dx, fy + dy + fh, sideShade)
+        c.restore()
+
+        // 顶面（关：大理石盖面；开：黑洞洞的盒口）
+        val topDst = floatArrayOf(
+            fx, fy,
+            fx + fw, fy,
+            fx + fw + dx, fy + dy,
+            fx + dx, fy + dy,
+        )
+        if (open) {
+            c.drawPath(topPath, APaint().apply { color = 0xFF241E33.toInt() })
+            val innerDst = floatArrayOf(
+                fx + fw * 0.10f, fy + fh * 0.01f,
+                fx + fw * 0.90f, fy + fh * 0.01f,
+                fx + fw * 0.90f + dx, fy + dy - fh * 0.01f,
+                fx + fw * 0.10f + dx, fy + dy - fh * 0.01f,
+            )
+            c.save()
+            c.clipPath(topPath)
+            c.drawRect(fx, fy + dy, fx + fw + dx, fy + fh * 0.05f, APaint().apply {
+                shader = LinearGradient(
+                    0f, fy + dy, 0f, fy + fh * 0.05f,
+                    intArrayOf(0xFF1B1628.toInt(), 0xFF4E4466.toInt()),
+                    null, Shader.TileMode.CLAMP,
+                )
+            })
+            c.restore()
+            c.drawPath(topPath, quadPaint(inside, innerDst, 110))
+            c.save()
+            c.clipPath(topPath)
+            val innerShade = APaint().apply {
+                shader = LinearGradient(
+                    0f, fy + dy, 0f, fy + fh * 0.08f,
+                    intArrayOf(0x990F0B1E.toInt(), 0x0A0F0B1E), null, Shader.TileMode.CLAMP,
+                )
+            }
+            c.drawRect(fx, fy + dy, fx + fw + dx, fy + fh * 0.08f, innerShade)
+            c.restore()
+            c.drawPath(topPath, APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                style = APaint.Style.STROKE
+                strokeWidth = max(1f, size * 0.012f)
+                color = 0x99FFFFFF.toInt()
+            })
+        } else {
+            c.drawPath(topPath, quadPaint(lid, topDst))
+            c.drawPath(topPath, APaint().apply { color = 0x10FFFFFF })
+            c.drawPath(topPath, APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                style = APaint.Style.STROKE
+                strokeWidth = max(1f, size * 0.010f)
+                color = 0x99FFFFFF.toInt()
+            })
+        }
+
+        // 正面
+        c.save()
+        c.clipPath(frontPath)
+        c.drawBitmap(wrap, Rect(0, 0, wrap.width, wrap.height), RectF(fx, fy, fx + fw, fy + fh), tex)
+        val gloss = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, fy, 0f, fy + fh,
+                intArrayOf(0x24FFFFFF, 0x00000000, 0x24281E50),
+                floatArrayOf(0f, 0.68f, 1f), Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(fx, fy, fx + fw, fy + fh, gloss)
+        // 盖子接缝
+        val seam = fy + fh * 0.22f
+        c.drawRect(fx, fy, fx + fw, seam, APaint().apply { color = 0x12FFFFFF })
+        c.restore()
+        c.drawPath(frontPath, stroke)
+        val seamLight = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+            color = 0xD9FFFFFF.toInt()
+            strokeWidth = max(1f, size * 0.008f)
+        }
+        val seamDark = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+            color = 0x38281E50
+            strokeWidth = max(1f, size * 0.008f)
+        }
+        c.drawLine(fx + fw * 0.03f, seam, fx + fw - fw * 0.03f, seam, seamLight)
+        c.drawLine(fx + fw * 0.03f, seam + size * 0.012f, fx + fw - fw * 0.03f, seam + size * 0.012f, seamDark)
+
+        // 底部/右侧压暗，增加体积感
+        val bottom = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, fy + fh * 0.72f, 0f, fy + fh,
+                intArrayOf(0x00000000, 0x22281E50), null, Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(fx, fy + fh * 0.72f, fx + fw, fy + fh, bottom)
+
+        return bmp
+    }
+}

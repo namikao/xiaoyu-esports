@@ -1,0 +1,411 @@
+# 小雨电竞 · 项目维护规范（AGENTS.md）
+
+> 本文件是本仓库的最高协作约定。**任何人（人）和任何 AI Agent（OpenCode、Claude Code、Cursor 等）动这个项目之前，先读完它。**
+> 违反「一、Git 铁律」或「二、AI Agent 协作规则」的操作一律视为事故。
+>
+> 仓库：<https://github.com/namikao/xiaoyu-esports>（**必须保持 private**）
+> App 包名 `com.xiaoyu.dj`（定了不许改）；后端暂时与 211 电竞共用服务器。
+
+## 〇、团队
+
+| 角色 | 人 | GitHub | 职责 |
+|---|---|---|---|
+| 主维护 / 发布负责人 | 浪颜 | `@langyannb` | 合并 `main`、构建 APK、部署服务器、管理仓库权限 |
+| 共同维护 | （朋友） | `@gucinb` | 功能开发、修 bug、文档、测试；**不能直接合并 `main`、不能部署** |
+
+- 两人**平权开发**：谁都能开分支、开 PR、提改动。
+- **只有主维护能合并到 `main`、能构建发版、能上服务器。** 朋友要发布时，把分支推到仓库 + 开 PR，交给浪颜合并发布。
+- 仓库权限：朋友给 **Write**（可推送分支、开 PR），不给 Admin。
+- 有第三个人加入时，先在这里加一行，再在 GitHub 加 collaborator。
+
+---
+
+## 一、Git 铁律（最重要）
+
+1. **永远不直接改 `main`。** 开工第一件事是从最新 `main` 切新分支。
+2. **永远不直接 `git push` 到 `main`。** `main` 只接受 PR 合并。
+3. **每次改完必须提交并推送。** 改动完成、验证通过后立即 `git commit` 并 `git push` 到自己的分支，不许把改动晾在本地；一个需求一个提交。推送只推到自己的分支，绝不推 `main`（见第 2 条）。
+4. **一个分支只干一件事。** 一个需求一个分支，做完合并、删分支，别复用。
+5. **一个提交只干一件事。** 禁止把「改样式 + 修 bug + 升依赖」塞进一个提交。
+6. 提交前必须能过构建（见「五、构建与自检」）。构建不过不许提交。
+7. 禁止 `git push --force` 到任何共享分支；自己的功能分支要 force 也必须先说明。
+8. **分支归人所有。** 分支名带自己的前缀（`lanyan/…`、`<朋友>/…`），只能推自己的分支；要改别人的分支，先问本人。
+9. **两个人不能同时改同一个文件。** 开 PR 前先看 `git log --oneline main..` 和开放中的 PR，撞了就在群里说一句，由先开 PR 的人先合并，后来的人 rebase。
+10. 每天开工先 `git fetch --prune && git switch main && git pull --ff-only`，不在陈旧的 `main` 上开分支。
+11. 任何「删除数据、改服务器、改包名、改签名」的操作，**先在本文件登记的负责人那里确认**（见「七、禁止事项」）。
+
+### 分支命名
+
+| 前缀 | 用途 | 例子 |
+|---|---|---|
+| `feature/` | 新功能 | `feature/login-redesign` |
+| `fix/` | 修 bug | `fix/smtp-from-header` |
+| `refactor/` | 不改行为的重构 | `refactor/api-client` |
+| `chore/` | 构建、依赖、脚本 | `chore/bump-gradle` |
+| `docs/` | 只是文档 | `docs/agents-md` |
+| `hotfix/` | 线上急修（从 main 拉） | `hotfix/crash-on-start` |
+
+### 提交信息：Conventional Commits 1.0.0
+
+参考 <https://www.conventionalcommits.org/zh-hans/v1.0.0/>
+
+格式：
+
+```
+<type>(<scope>): <一句话说明>
+
+<可选正文：为什么这么改>
+
+<可选脚注：BREAKING CHANGE / 关联 issue>
+```
+
+允许的 type：
+
+| type | 含义 |
+|---|---|
+| `feat` | 新功能 |
+| `fix` | 修 bug |
+| `docs` | 只改文档 |
+| `style` | 格式（不影响逻辑，如缩进、空格） |
+| `refactor` | 重构（不改外部行为） |
+| `perf` | 性能优化 |
+| `test` | 测试 |
+| `build` | 构建系统 / 依赖 |
+| `ci` | CI 配置 |
+| `chore` | 杂项（版本号、脚本） |
+| `revert` | 回滚 |
+
+scope 用模块名：`auth`、`posts`、`theme`、`api`、`backend`、`build`、`docs`。
+
+例子：
+
+```
+feat(auth): 登录页改成分段切换并支持 QQ 号自动补全
+fix(backend): 修正发件人中文名导致的 UnicodeEncodeError
+chore(build): 版本号升到 105 / 0.1.3
+docs(agents): 补充服务器运维命令
+```
+
+禁止：`update`、`修改一下`、`fix bug`、`.`、`aaa` 这种提交信息。
+
+### 标准流程
+
+```bash
+git switch main && git pull --ff-only        # 1. 同步主干
+git switch -c feature/login-redesign          # 2. 开新分支
+# ... 改代码、构建通过 ...
+git add -A && git commit -m "feat(auth): ..." # 3. 改完必须提交
+git push -u origin feature/login-redesign     # 4. 必须推送
+gh pr create --fill --base main               # 5. 开 PR，等 review
+gh pr merge --squash --delete-branch          # 6. 合并（用户点头后）
+```
+
+---
+
+## 二、AI Agent 协作规则（两个人怎么一起用 agent）
+
+> 这一节是给**人**看的：两个人各自带自己的 AI 干活，怎么不互相踩。
+> 「Agent」指 OpenCode / Claude Code / Cursor / Copilot 等任何能改文件的 AI 工具。
+
+### 2.1 唯一真相：AGENTS.md
+
+- 本文件是**唯一的协作约定**。agent 的任何默认行为（自动 commit、自动推、自动改一堆文件）与这里冲突时，**以本文件为准**，并且要在会话里明确告诉 agent。
+- 每次让 agent 动手前，先让它读本文件，再让它复述「它准备遵守哪几条铁律」。agent 没读就改代码，是人的责任。
+- 项目的技术细节（包名、构建、接口、服务器）只写在**这一个文件**里，不要在聊天里临时约定，否则另一个人的 agent 看不到。
+
+### 2.2 一人一分支一会话（防互相覆盖）
+
+- 两个人在**各自的机器**上开发，各自 `clone`，**不共用同一个工作目录，不共用同一个分支**。
+- 分支名带人名前缀：
+
+| 人 | 分支前缀 | 例子 |
+|---|---|---|
+| 浪颜 | `lanyan/` | `lanyan/fix-login-crash` |
+| 朋友 | `<你的名字>/` | `<你>/feat-redeem-page` |
+
+- **一条分支同一时间只属于一个人。** agent 不许切换到、提交到、rebase 别人正在开的分支。
+- agent 不许 `git push --force`、不许用 `git reset --hard` 覆盖远程已有提交。要撤销已推的东西，用 `git revert`。
+
+### 2.3 Agent 的权限边界
+
+| 允许 | 禁止（必须人来做或明确授权） |
+|---|---|
+| 读全部代码、搜文件 | 直接 `git push` 到 `main` |
+| 在自己的分支改代码、加测试 | 合并 PR、改仓库设置、改 collaborator |
+| 跑本地构建、跑测试、看日志 | 部署服务器、重启服务、改线上数据库 |
+| 写 PR 描述、整理 changelog | 构建并发版 APK（只有主维护做） |
+| 开草稿 PR | 把服务器密码 / keystore / 授权码写进任何文件 |
+
+- 需要密钥、密码、验证码时：**问人**。不允许 agent 去翻 `.env`、`sign.properties`、`.backend-pull/`，更不能把这些内容打进 commit、PR、issue、聊天截图。
+
+### 2.4 每次改完必须提交并推送，并交底
+
+agent 收工必须给出四件事，然后**立即 `git commit` 并 `git push` 到自己分支**（不许把改动晾在本地）：
+
+1. 改了哪些文件（`git status` + 关键 diff）
+2. 为什么这么改（对应哪个需求 / issue）
+3. 怎么验证的（构建结果、实际点的页面、接口返回）
+4. 没做完 / 有风险的部分
+
+**一个需求一个提交**：一次改动一次 commit，不把一个需求拆成十个碎提交，也不许把多个需求塞进一个提交。提交信息用 Conventional Commits，agent 可起草、人可改。
+
+### 2.5 提交溯源
+
+agent 参与写的提交，在提交信息末尾加一行：
+
+```
+Agent: <工具名> <模型>
+```
+
+例如 `Agent: OpenCode DeepSeek-V4.1`。目的是出问题时能定位是谁的 agent 改的。
+
+**不要伪造作者。** commit 的 author 必须是实际操作的人：本机 `git config user.name / user.email` 设成你自己，别从别人的提交里抄。
+
+### 2.6 PR 规则（两人都必须走）
+
+- **任何改动进 `main`，必须开 PR。** 朋友开的 PR 由浪颜 review 并合并；浪颜开的 PR 由朋友 review 后，浪颜自己合并。
+- **不能自己批自己。** agent 可以帮忙写描述、跑检查，但 review 结论必须由另一个人给出。
+- Review 至少检查：能不能构建、有没有动 `applicationId` / 签名 / 数据库、有没有凭据泄漏、有没有把 `.backend-pull/` 或 `build/` 提交进来。
+- 合并用 `gh pr merge --squash --delete-branch`，保持 `main` 线性。
+
+> 本仓库已转 **public**，`main` 已开启分支保护（需要 1 个 approving review、禁止 force push、禁止删除分支）。保护对管理员可能不生效，两个人仍须自觉按本节执行。
+
+### 2.7 撞车了怎么办
+
+- 开 PR 前先看：`git fetch --prune`、`gh pr list`、`git log --oneline main..origin/main`。
+- 两人改到同一文件：**先提 PR 的人先合并**，后来的人 `git switch main && git pull --ff-only && git switch <自己分支> && git rebase main`，手动解冲突，不要整文件覆盖。
+- 线上出问题要回滚：`git revert <commit>` 再走 PR，**禁止 force push**。
+
+### 2.8 固定的 agent 开场白（复制即用）
+
+每次开新会话，把这段发给 agent：
+
+```
+你是本仓库的 AI 维护 agent。开工前：
+1. 先读仓库根目录的 AGENTS.md 全文，重点「一、Git 铁律」「二、AI Agent 协作规则」；
+2. 再读 docs/ 和你要改的模块；
+3. 只在 <我的名字>/<分支> 上工作；不许 push main、不许合并 PR、不许部署服务器；
+4. 改完先汇报：改了哪些文件、为什么、怎么验证、遗留问题；汇报完立即 commit 并 push 到我自己的分支（一个需求一个提交）。
+```
+
+### 2.9 新成员上手（朋友第一次用）
+
+1. 接受 GitHub 邀请（Write 权限），`git clone https://github.com/namikao/xiaoyu-esports.git`
+2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0；没有环境就找浪颜要构建服务器（见第五节）
+3. `cp sign.example.properties sign.properties`，向浪颜要 keystore 和密码；`local.properties` 填自己的 SDK 路径。**这两个文件永远不提交。**
+4. 开 agent，发上面的开场白
+5. 建分支：`git switch -c <你的名字>/feat-xxx`
+6. 改完构建通过 → `git push -u origin <分支>` → `gh pr create --fill`
+7. 等浪颜 review 合并；合并后 `git switch main && git pull`，删本地分支
+
+---
+
+## 三、服务器
+
+| 项 | 值 |
+|---|---|
+| IP | `154.12.60.125`（香港 RainYun） |
+| SSH | `ssh root@154.12.60.125`，端口 22 |
+| SSH 密码 | 见 `.secrets.local.md`（不入库，向浪颜要） |
+| 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`） |
+| 服务名 | `211-backend`（systemd，开机自启、崩溃重启） |
+| 端口 | 8080 |
+| 后台面板 | `http://154.12.60.125:8080/admin`，管理密码见 `.secrets.local.md` |
+| API 文档 | `http://154.12.60.125:8080/openapi.json` |
+| 图片/模型网关 | `http://154.12.60.125:5486`（同一台机器，别动） |
+| 运营控制台 | `http://154.12.60.125:8081/`，管理密码同 8080；独立服务 `xiaoyu-console`，目录 `/opt/xiaoyu-console`（`app.py`、`static/`、`data/console.db`、`.env`） |
+| 对象存储 | RainYun 桶 `11123`，公读 `https://11123.cn-nb2.rains3.com`；控制台传的图都在 `xiaoyu/media/` 下 |
+
+### 控制台（Vue 3 + Arco，8081）
+
+源码在仓库 `console/`（`backend/app.py` + `web/`），部署步骤见 `console/README.md`。
+
+- 只新增：`/api/v1/appearance`（App 拉开机图/默认背景/聊天背景 `chat.bg_url`/玩法背景 `game.*`）、`/api/admin/appearance`、`/api/admin/media`、`/api/admin/apk`（更新包传 `xiaoyu/apk/`，控制台「版本更新」页发布 `apk_*` 配置）
+- 其余 `/api/admin/*` 全部 httpx 反代到 8080，**不改 8080 的 app.py**；旧后台 `:8080/admin` 保留
+- 图片存对象存储，不占服务器磁盘；`.env` 里的 S3 凭证只放服务器（600），禁止进仓库
+- 改后端：`scp console/backend/app.py root@…:/opt/xiaoyu-console/app.py && systemctl restart xiaoyu-console`
+- 改前端：`cd console/web && npm run build`，产物同步到 `/opt/xiaoyu-console/static/`
+
+### 常用运维
+
+```bash
+systemctl status 211-backend            # 状态
+journalctl -u 211-backend -n 80 --no-pager   # 最近日志
+journalctl -u 211-backend -f            # 实时日志
+systemctl restart 211-backend           # 重启
+cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
+```
+
+### 改后端代码的规矩
+
+1. 先备份：`cp app.py app.py.bak-$(date +%Y%m%d-%H%M%S)`
+2. 改完必须 `python3 -c "import ast;ast.parse(open('app.py').read())"` 验语法
+3. `systemctl restart 211-backend` 后必须 `systemctl is-active` 确认 active
+4. 线上验证：`POST /api/v1/health`、以及受影响的接口
+5. 改完把新 `app.py` 打包留底到 `/sdcard/Download/DSH-Go/`
+
+### 发信配置（QQ 邮箱）
+
+- 发件邮箱：见 `.secrets.local.md`
+- SMTP 授权码：见 `.secrets.local.md`（不是 QQ 登录密码）
+- 服务器：`smtp.qq.com`，端口 `465`，SSL
+- 已修过的坑：`msg["From"]` 里塞中文必须用 `email.utils.formataddr(("211电竞", mail_user), "utf-8")`，否则 `sendmail` 会 UnicodeEncodeError，而旧的 `except: return False` 会把它吞掉、只报"发送失败"。
+
+---
+
+## 四、App 工程
+
+| 项 | 值 |
+|---|---|
+| 源码根 | `KernelSU-Style-UI-Kit-0.1.2/`（模板底座） |
+| 包名 | `com.xiaoyu.dj`（与 211 的 `com.debuggc` 分开，可同机共存；定了就别再改） |
+| namespace | `com.example.kernelsustyleuikit`（不改，改了要动一百多个文件） |
+| 当前版本 | versionCode `105` / versionName `0.1.3` |
+| minSdk | 31 |
+| compileSdk / targetSdk | 37（SDK 包名 `platforms;android-37.0`） |
+| UI | Jetpack Compose + Material3 + Miuix 双渲染 |
+| 导航 | Navigation3（`Routes.kt` / `Navigator.kt`） |
+| 后端地址 | `http://154.12.60.125:8080` |
+
+### 盲盒页（1:1 复刻 fk.xiaokwz.top）
+
+样式基准是手机浏览器打开 <https://fk.xiaokwz.top/lottery/a/14> 的 3D 版（无 WebGL 时原站会退化成 CSS 版，贴图相同）。
+贴图已下载到 `app/src/main/assets/box/`：`box-wrap.webp`、`box-lid.webp`、`box-inside.webp`、`sky.webp`。
+`BoxScreen.kt` 里的 `BoxImage` 按原站 3D 盒子的透视画法合成（顶面 / 右侧面 / 正面 / 掀开的盖子），
+页面布局、玻璃层板、白色信息卡也都在同一个文件。要再改盲盒样式，先对照手机端原站截图，别把手绘 Canvas 版本加回来。
+
+### 刮刮乐页（1:1 复刻 fk.xiaokwz.top）
+
+样式基准是手机浏览器打开 <https://fk.xiaokwz.top/lottery/a/1>。金框贴图是
+`app/src/main/assets/box/scratch-card.webp`，银色涂层是 `scratch-foil.webp`；页面、刮开逻辑、
+“可能中奖”列表都在 `ScratchScreen.kt`。奖品池由后端 `/api/v1/lottery` 的 `scratch.items` 返回。
+刮开阈值 55%，涂层用 Compose `BlendMode.Clear` 擦除；不要再改回旧的深色卡面。
+
+### 后端文件结构（FastAPI 已拆模块）
+
+- `app.py`：启动、鉴权、公告、Start 模块、App 配置、反馈、后台管理、静态页。
+- `lottery_api.py`：转盘 / 刮刮乐 / 盲盒 / 兑换码及对应后台接口。
+- `service_api.py`：客服私信、已读回执、S3 聊天归档、客服后台。
+- 路由模块从 `app.py` 导入 `db`、`now_iso`、`require_admin`、`require_user` 等工具，`app.py` 末尾 `include_router`。
+- 部署时必须把 `app.py`、`lottery_api.py`、`service_api.py` 一起 scp 到 `/opt/211-backend`，否则启动会 ImportError。
+
+### 内置更新（1.0.1 起）
+
+- 发版：服务器编译出 APK → 控制台「版本更新」页上传 → 填版本名和**比旧版大的版本码** → 发布。
+  值存在 8080 `app_config` 的 `apk_version_name` / `apk_version_code` / `apk_force` / `apk_url` / `apk_notes`。
+- App 启动请求 `GET /api/v1/version`，`version_code` 大于本机 `BuildConfig.VERSION_CODE` 才提示：
+  `force=0` 顶部横幅（可关闭，关掉后该版本不再提示）；`force=1` 弹窗不可关，点 X 退出 App。
+- 更新包走对象存储 `xiaoyu/apk/`，`/api/admin/apk` 按内容哈希命名；旧包不会自动删，需要时手动删。
+- 强制更新弹窗的 `onDismissRequest` 必须是空实现：系统收起弹窗窗口（锁屏/切后台）也会回调它，
+  接到就退 App 会导致黑屏即闪退。
+
+### 兑换码
+
+- 控制台侧边栏「兑换码」页（`/redeems`）生成一次性积分 / 抽奖券卡密，并可查未用 / 已用记录。
+- App 客服右上角三点菜单「潮玩盲盒」下面新增「兑换码」，独立浮层输入卡密；不再放在转盘页里。
+- 后端接口见第五节 `lottery/redeems`，卡密一次性、核销后立即到账。
+
+### 客服聊天（已读回执 + 对象存储归档）
+
+- `service_messages` 有 `read_user` / `read_agent`，`service_threads` 有 `read_user_upto` / `read_agent_upto`；接口回 `read_upto`，App 按 1.2 秒轮询更新自己消息的“已读/未读”。
+- App 打开会话时调用 `ServiceUnread.markRead()`，客服页立即刷新，底栏红点不用等 12 秒。
+- 每个会话数据库只留最近 300 条；更早的消息每 6 小时归档到对象存储 `xiaoyu/chat/<thread>/`，用 Fernet 加密（密钥由 `SECRET_KEY` 派生），记录在 `service_archives`。
+- 桶是公读的，聊天归档**必须保持加密**，禁止上传明文。App 目前只显示最近 300 条，还没有“上拉加载更早”的入口。
+
+### 编译环境（工作区在手机 chroot，编译在服务器）
+
+本机 chroot 没有 JDK / Android SDK，实际在 `154.12.60.125:/opt/build211` 上编译（x86_64，JDK 21，SDK `platforms;android-37.0` + `build-tools;37.0.0`）。把工作区源码同步过去再跑固定脚本：
+
+```bash
+export SSHPASS='<第二节的 SSH 密码>'
+tar czf - --exclude=./build --exclude=./.gradle --exclude=./app/build . \
+  | sshpass -e ssh root@154.12.60.125 'tar xzf - -C /opt/build211/proj-xiaoyu'
+sshpass -e ssh root@154.12.60.125 'cd /opt/build211 && bash build-xiaoyu.sh'
+scp root@154.12.60.125:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/xiaoyu_v*_*-release.apk dist/
+```
+
+- `build.sh` 已带签名参数，keystore `/opt/build211/211dj-release.jks`（与本机 `/sdcard/Download/DSH-Go/` 里的是同一个）。
+- 依赖要求 compileSdk ≥ 37，别降回 36。偶发 `maven.aliyun.com` 502，重跑一次即可。
+- 日志 `/opt/build211/build<N>.log`，状态 `/tmp/build.status`（`BUILD_RC_0` 成功）。首次全量约 30 分钟，之后 3–10 分钟。
+
+产物：`app/build/outputs/apk/release/xiaoyu_v0.1.3_105-release.apk`，再拷到 `/proc/1/root/storage/emulated/0/Download/DSH-Go/`（chroot 里 `/sdcard` 是空的）。
+
+---
+
+## 五、构建与自检
+
+提交前必须至少做到：
+
+1. `./gradlew :app:assembleDebug --no-daemon` 能过
+2. 装机后能打开、登录页能渲染、四 tab 能切
+3. 后端改动：`/api/v1/health` 200、受影响接口实测
+
+装新包 + 清旧包（每次构建完必须做完这两步，用户 2026-11-30 明确要求）：
+
+```bash
+cp dist/xiaoyu_v*_*-release.apk /proc/1/root/data/local/tmp/new.apk
+chroot /proc/1/root /system/bin/pm install -r /data/local/tmp/new.apk   # 回 Success
+chroot /proc/1/root /system/bin/dumpsys package com.xiaoyu.dj | grep lastUpdateTime  # 时间已更新
+rm -f /proc/1/root/data/local/tmp/new.apk
+```
+
+装完删掉 `/proc/1/root/storage/emulated/0/Download/DSH-Go/` 里**旧版本**的 `xiaoyu_*.apk`，只留最新一版（`211dj_*.apk` 是另一个 App，不要动）。本机 chroot 里 `/sdcard` 是空的、也没有 `pm`，一律走 `/proc/1/root`。
+
+---
+
+## 六、接口约定（后端已实现）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/v1/auth/send_code` | `{email}` → `{ok, sent, avatar, dev_code?}`；`sent:false` 时才回 `dev_code` |
+| `POST /api/v1/auth/register` | `{email, password, nick, code}` → `{token, user}` |
+| `POST /api/v1/auth/login` | `{email, password}` → `{token, user}` |
+| `GET /api/v1/auth/me` | 需 `Authorization: Bearer <token>` |
+| `GET /api/v1/service/agents` | 客服列表（带 token 时多回 `me.is_agent`） |
+| `GET/POST /api/v1/service/chat` | 用户 ↔ 客服私信，`?agent_id=&after_id=` 轮询 |
+| `GET /api/v1/lottery` | 转盘配置 + 我的积分/抽奖券/能否签到 + 中奖名单 `winners` |
+| `POST /api/v1/lottery/checkin` | 每日签到 +10 积分（同一天只能一次） |
+| `POST /api/v1/lottery/draw` | `{mode:"free"\|"paid"}`，服务端抽（免费盘扣积分，收费盘扣券） |
+| `POST /api/v1/lottery/scratch` | 刮刮乐：每天首次免费（`lottery_scratch_free_daily`），之后扣券；奖品池 `mode='scratch'` |
+| `GET /api/v1/box`、`POST /api/v1/box/open` | 潮玩盲盒：一轮 `lottery_box_size` 盒，服务端预埋奖品；每拆一盒扣 `lottery_box_cost` 张券 |
+| `GET/POST/PUT/DELETE /api/admin/lottery/prizes` | 后台配奖品（权重 / 类型 / 排序） |
+| `POST /api/admin/lottery/grant` | `{user_id, points, tickets}` 后台发放 |
+| `POST /api/admin/lottery/redeems` | `{kind:"points"\|"tickets", value, count, batch}` 生成一次性兑换码 |
+| `GET /api/admin/lottery/redeems?used=0\|1\|all` | 查兑换码使用情况 |
+| `POST /api/v1/lottery/redeem` | `{code}` 客户端兑换积分 / 抽奖券，一次性 |
+| `GET /api/admin/lottery/logs` | 抽奖记录 |
+| `GET /api/v1/service/inbox`、`POST /api/v1/service/inbox/reply` | 客服本人（被设为客服的账号）的会话与回复 |
+| `GET /api/admin/users`、`POST/DELETE /api/admin/service/agents` | 后台把账号设/撤为客服、排序、在线 |
+| `GET /api/v1/config` | App 配置（`shop_url`、`notice_tip` 等） |
+| `GET /api/v1/version` | App 内置更新：`{version_code, version_name, force, url, notes}`，值来自 `app_config` 的 `apk_*` 键 |
+| `POST /api/admin/smtp` | `{user, pass, host, port}` 配发信 |
+| `POST /api/admin/smtp/test` | `{to}` 测试发信，失败会回真实原因 |
+
+约定：只支持 QQ 邮箱；邮箱前缀必须是 5–12 位纯数字 QQ 号；验证码 6 位、10 分钟有效、同邮箱 60 秒冷却。
+
+已下线：开黑动态（`posts` / `post_likes`）、旧设备聊天（`chat_threads` / `chat_messages`），别再恢复；客服聊天只走 `service_*`。抽奖奖品：卡密 / 积分 / 抽奖券，另有实物（人工发）兜底；卡密在后台按「一行一条」导入。
+
+---
+
+## 七、禁止事项
+
+- 禁止把 `*.jks`、`sign.properties`、`.venv/`、`build/`、`.backend-pull/` 提交进仓库
+- 禁止在 `main` 上直接提交（见第一节）
+- 禁止改 `applicationId`（一改就得卸载重装，用户数据全丢）
+- 禁止在没备份的情况下改服务器 `app.py` 或删数据库
+- 禁止把服务器密码、授权码贴到公开渠道（本仓库必须保持 **private**；一旦转公开，必须先把本文件第三节的凭据删掉并改密码）
+- 禁止两个人共用同一条分支、同一个工作目录开发
+- 禁止把姓名、邮箱、密码、keystore 内容贴进 PR / issue / 聊天截图
+- 禁止 agent 自行合并 PR、自行部署服务器、自行构建发版（见第二节 2.3）
+
+---
+
+## 八、排障备忘
+
+| 症状 | 先查 |
+|---|---|
+| App 显示「测试验证码」 | 后端 `GET /api/admin/smtp` 是否 `configured:true`；`journalctl -u 211-backend` 里 `[mail] send failed` 那行 |
+| 点获取验证码提示"已注册" | 该邮箱已注册，走登录 tab |
+| 装机失败 | 包名是否 `com.xiaoyu.dj`、签名是否与已装版本一致（不一致只能卸载重装） |
+| Gradle OOM | 加 `-Xmx1536m --no-daemon`，或减 worker |
+| dpkg 装 JDK 报 `man1` 不存在 | `mkdir -p /usr/share/man/man1 && dpkg --configure -a` |
