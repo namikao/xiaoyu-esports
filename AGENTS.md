@@ -191,7 +191,7 @@ Agent: <工具名> <模型>
 ### 2.9 新成员上手（朋友第一次用）
 
 1. 接受 GitHub 邀请（Write 权限），`git clone https://github.com/namikao/xiaoyu-esports.git`
-2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0；没有环境就找浪颜要构建服务器（见第五节）
+2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0；有电脑就本地编译，环境不全就看 GitHub Actions 的结果（见第五节）
 3. `cp sign.example.properties sign.properties`，向浪颜要 keystore 和密码；`local.properties` 填自己的 SDK 路径。**这两个文件永远不提交。**
 4. 开 agent，发上面的开场白
 5. 建分支：`git switch -c <你的名字>/feat-xxx`
@@ -303,7 +303,7 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 
 - 控制台侧边栏「兑换码」页（`/redeems`）生成一次性积分 / 抽奖券卡密，并可查未用 / 已用记录。
 - App 客服右上角三点菜单「潮玩盲盒」下面新增「兑换码」，独立浮层输入卡密；不再放在转盘页里。
-- 后端接口见第五节 `lottery/redeems`，卡密一次性、核销后立即到账。
+- 后端接口见第六节 `lottery/redeems`，卡密一次性、核销后立即到账。
 
 ### 客服聊天（已读回执 + 对象存储归档）
 
@@ -312,44 +312,85 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 - 每个会话数据库只留最近 300 条；更早的消息每 6 小时归档到对象存储 `xiaoyu/chat/<thread>/`，用 Fernet 加密（密钥由 `SECRET_KEY` 派生），记录在 `service_archives`。
 - 桶是公读的，聊天归档**必须保持加密**，禁止上传明文。App 目前只显示最近 300 条，还没有“上拉加载更早”的入口。
 
-### 编译环境（工作区在手机 chroot，编译在服务器）
+### 编译
 
-本机 chroot 没有 JDK / Android SDK，实际在 `154.12.60.125:/opt/build211` 上编译（x86_64，JDK 21，SDK `platforms;android-37.0` + `build-tools;37.0.0`）。把工作区源码同步过去再跑固定脚本：
-
-```bash
-export SSHPASS='<第二节的 SSH 密码>'
-tar czf - --exclude=./build --exclude=./.gradle --exclude=./app/build . \
-  | sshpass -e ssh root@154.12.60.125 'tar xzf - -C /opt/build211/proj-xiaoyu'
-sshpass -e ssh root@154.12.60.125 'cd /opt/build211 && bash build-xiaoyu.sh'
-scp root@154.12.60.125:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/xiaoyu_v*_*-release.apk dist/
-```
-
-- `build.sh` 已带签名参数，keystore `/opt/build211/211dj-release.jks`（与本机 `/sdcard/Download/DSH-Go/` 里的是同一个）。
-- 依赖要求 compileSdk ≥ 37，别降回 36。偶发 `maven.aliyun.com` 502，重跑一次即可。
-- 日志 `/opt/build211/build<N>.log`，状态 `/tmp/build.status`（`BUILD_RC_0` 成功）。首次全量约 30 分钟，之后 3–10 分钟。
-
-产物：`app/build/outputs/apk/release/xiaoyu_v0.1.3_105-release.apk`，再拷到 `/proc/1/root/storage/emulated/0/Download/DSH-Go/`（chroot 里 `/sdcard` 是空的）。
+见「五、构建与自检」：主路径是 GitHub Actions（PR 出 debug、手动触发出 release）；有电脑的人可以本地 `./gradlew`；服务器 `/opt/build211` 仅作备用。
 
 ---
 
 ## 五、构建与自检
 
-提交前必须至少做到：
+### 5.1 GitHub Actions（主路径）
 
-1. `./gradlew :app:assembleDebug --no-daemon` 能过
+`.github/workflows/build.yml`：
+
+| 触发 | 构建 | 产物 |
+|---|---|---|
+| PR / push 到 `main` | `:app:assembleDebug` | Actions run 的 Artifacts，保留 14 天 |
+| 手动 Run（`workflow_dispatch`） | `:app:assembleRelease`（用 secrets 签名） | 同上，`xiaoyu_v*_*-release.apk` |
+
+首次使用要在仓库 **Settings → Secrets and variables → Actions** 配 4 个 secret：
+
+| Secret | 内容 |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w0 release.jks` 的输出 |
+| `KEYSTORE_PASSWORD` | keystore 密码 |
+| `KEY_ALIAS` | key 别名 |
+| `KEY_PASSWORD` | key 密码 |
+
+命令行配置（keystore 在浪颜手里）：
+
+```bash
+base64 -w0 release.jks | gh secret set KEYSTORE_BASE64 -R namikao/xiaoyu-esports
+gh secret set KEYSTORE_PASSWORD -R namikao/xiaoyu-esports
+gh secret set KEY_ALIAS -R namikao/xiaoyu-esports
+gh secret set KEY_PASSWORD -R namikao/xiaoyu-esports
+```
+
+- **fork 来的 PR 拿不到 secrets**，所以 PR 只跑 debug（不需要签名）。
+- secret 只在 `workflow_dispatch` 的 release 步骤里使用，禁止在别处 echo 出来。
+- `maven.aliyun.com` 偶发 502，重跑一次即可。
+
+### 5.2 本地编译（有电脑的人）
+
+需要 JDK 21、Android SDK Platform 37、Build Tools 37.0.0。
+
+```bash
+./gradlew :app:assembleDebug      # 不需要签名
+./gradlew :app:assembleRelease    # 需要仓库根的 sign.properties
+```
+
+`sign.properties` 从 `sign.example.properties` 复制，填 4 项（KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），**永不提交**（已在 `.gitignore`）。签名 keystore 向浪颜要。
+
+### 5.3 服务器构建（旧路径，备用）
+
+`154.12.60.125:/opt/build211`（x86_64，JDK 21，SDK 37），脚本 `build-xiaoyu.sh`。仅当 Actions 不可用时用：
+
+```bash
+tar czf - --exclude=./build --exclude=./.gradle --exclude=./app/build . \
+  | sshpass -e ssh root@154.12.60.125 'tar xzf - -C /opt/build211/proj-xiaoyu'
+sshpass -e ssh root@154.12.60.125 'cd /opt/build211 && bash build-xiaoyu.sh'
+scp root@154.12.60.125:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/*.apk dist/
+```
+
+日志 `/opt/build211/build<N>.log`，状态 `/tmp/build.status`（`BUILD_RC_0` 成功）。
+
+### 5.4 提交前自检
+
+1. CI 绿（或本地 `./gradlew :app:assembleDebug --no-daemon` 通过）
 2. 装机后能打开、登录页能渲染、四 tab 能切
 3. 后端改动：`/api/v1/health` 200、受影响接口实测
 
-装新包 + 清旧包（每次构建完必须做完这两步，用户 2026-11-30 明确要求）：
+### 5.5 装机（浪颜的手机）
 
 ```bash
 cp dist/xiaoyu_v*_*-release.apk /proc/1/root/data/local/tmp/new.apk
 chroot /proc/1/root /system/bin/pm install -r /data/local/tmp/new.apk   # 回 Success
-chroot /proc/1/root /system/bin/dumpsys package com.xiaoyu.dj | grep lastUpdateTime  # 时间已更新
+chroot /proc/1/root /system/bin/dumpsys package com.xiaoyu.dj | grep lastUpdateTime
 rm -f /proc/1/root/data/local/tmp/new.apk
 ```
 
-装完删掉 `/proc/1/root/storage/emulated/0/Download/DSH-Go/` 里**旧版本**的 `xiaoyu_*.apk`，只留最新一版（`211dj_*.apk` 是另一个 App，不要动）。本机 chroot 里 `/sdcard` 是空的、也没有 `pm`，一律走 `/proc/1/root`。
+装完删掉 `/proc/1/root/storage/emulated/0/Download/DSH-Go/` 里**旧版本**的 `xiaoyu_*.apk`，只留最新一版（`211dj_*.apk` 是另一个 App，不要动）。chroot 里 `/sdcard` 是空的、也没有 `pm`，一律走 `/proc/1/root`。朋友用自己的电脑可以直接 `adb install -r`。
 
 ---
 
