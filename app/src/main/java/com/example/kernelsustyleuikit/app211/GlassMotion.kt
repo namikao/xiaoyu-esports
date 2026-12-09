@@ -7,6 +7,7 @@ package com.example.kernelsustyleuikit.app211
 
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -50,7 +51,7 @@ fun rememberWideScreen(): Boolean {
  * 返回 State，只在绘制阶段读取，动画期间不触发重组。
  */
 @Composable
-fun rememberGlassEnter(index: Int = 0, step: Long = 38L, maxStagger: Int = 8): State<Float> {
+fun rememberGlassEnter(index: Int = 0, step: Long = 38L, maxStagger: Int = 8): Animatable<Float, AnimationVector1D> {
     val reduce = rememberReduceMotion()
     val startIndex by rememberUpdatedState(index)
     val animate = index in 0 until maxStagger
