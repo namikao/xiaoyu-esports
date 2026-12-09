@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 object RedeemState {
     var open by mutableStateOf(false)
@@ -92,19 +95,26 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
         }
     }
 
+    // 背景单独一层给玻璃采样（与 MainTabs 同套路：采样层里不要再放 drawBackdrop）
+    val bd = rememberLayerBackdrop {
+        drawRect(Color(0xFF8CC8F0))
+        drawContent()
+    }
     Box(Modifier.fillMaxSize()) {
-        if (sky != null) {
-            Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF8CC8F0), Color(0xFFEBC9D8)))))
-        }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.12f), Color.Transparent, Color.White.copy(alpha = 0.18f)),
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            if (sky != null) {
+                Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF8CC8F0), Color(0xFFEBC9D8)))))
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.12f), Color.Transparent, Color.White.copy(alpha = 0.18f)),
+                    ),
                 ),
-            ),
-        )
+            )
+        }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
@@ -129,15 +139,22 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
                     .verticalScroll(rememberScrollState())
                     .imePadding()
                     .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(28.dp))
+                LiquidGlassCard(
+                    backdrop = bd,
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .shadow(18.dp, RoundedCornerShape(28.dp), clip = false),
+                    style = LiquidGlassStyle.Panel,
+                    radius = 28.dp,
+                    surfaceAlphaOverride = 0.62f,
+                ) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .shadow(24.dp, RoundedCornerShape(28.dp), clip = false)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color(0xFFFBFBFD).copy(alpha = 0.94f))
-                        .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
                         .padding(horizontal = 22.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -206,6 +223,7 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .glassClickable(enabled = code.isNotBlank() && !loading) { submit() }
                             .clip(RoundedCornerShape(17.dp))
                             .background(
                                 if (code.isBlank() || loading)
@@ -213,7 +231,6 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
                                 else
                                     Brush.horizontalGradient(listOf(BlueA, BlueB))
                             )
-                            .clickable(enabled = code.isNotBlank() && !loading) { submit() }
                             .padding(vertical = 15.dp),
                     )
                     Spacer(Modifier.height(12.dp))
@@ -232,6 +249,7 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
                             modifier = Modifier.clickable { onNeedLogin() },
                         )
                     }
+                }
                 }
                 Spacer(Modifier.height(40.dp))
             }

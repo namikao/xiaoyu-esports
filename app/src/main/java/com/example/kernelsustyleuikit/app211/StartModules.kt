@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +82,7 @@ fun StartTab(backdrop: Backdrop) {
     var selectedSoName by remember { mutableStateOf(SoStore.selectedName(ctx)) }
     var selectedSoPath by remember { mutableStateOf(SoStore.selectedPath(ctx)) }
     var soTick by remember { mutableIntStateOf(0) }
+    val wide = rememberWideScreen()
     val appIcon = remember(targetPkg) { loadAppIcon(ctx, targetPkg) }
 
     fun refreshSelectedSo() {
@@ -188,19 +191,20 @@ fun StartTab(backdrop: Backdrop) {
                 else -> LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = if (wide) 56.dp else 0.dp)
                         .weight(1f),
                     contentPadding = PaddingValues(bottom = 120.dp, top = 2.dp),
                 ) {
-                    items(modules, key = { it.id }) { m ->
-                        LiquidGlassColumn(
+                    itemsIndexed(modules, key = { _, m -> m.id }) { i, m ->
+                        LiquidGlassCard(
                             backdrop = backdrop,
+                            index = i,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                                .clickable { selected = m },
-                            style = LiquidGlassStyle.Card,
+                                .padding(bottom = 10.dp),
                             radius = 18.dp,
-                            pad = 0.dp,
+                            blur = false,
+                            onClick = { selected = m },
                         ) {
                             StartModuleRow(m)
                         }
@@ -453,11 +457,14 @@ private fun StartModuleSheet(
     val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val pop = glassPopProgress(shown)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.55f * pop))
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
@@ -466,6 +473,7 @@ private fun StartModuleSheet(
             modifier = Modifier
                 .padding(horizontal = 28.dp)
                 .fillMaxWidth()
+                .glassPop(pop)
                 .clickable(enabled = false) {},
             style = LiquidGlassStyle.Panel,
             radius = 24.dp,
@@ -606,6 +614,9 @@ private fun SoPickerSheet(
     var picking by remember { mutableStateOf(SoStore.selectedPath(ctx)) }
     var msg by remember { mutableStateOf<String?>(null) }
     var hasStorage by remember { mutableStateOf(SoStore.hasAllFilesAccess(ctx)) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val pop = glassPopProgress(shown)
 
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
@@ -622,7 +633,7 @@ private fun SoPickerSheet(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.55f * pop))
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -632,6 +643,10 @@ private fun SoPickerSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .heightIn(max = 520.dp)
+                .graphicsLayer {
+                    alpha = pop
+                    translationY = (1f - pop) * 56.dp.toPx()
+                }
                 .clickable(enabled = false) {},
             style = LiquidGlassStyle.Panel,
             radius = 24.dp,

@@ -735,6 +735,7 @@ private fun DetailsCard(info: BoxInfo?) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
+            .glassEnter(rememberGlassEnter(2), rise = 14.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color.White.copy(alpha = 0.82f))
             .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
@@ -787,9 +788,9 @@ private fun Dock(
                 Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .glassClickable(enabled = !loading) { onClick() }
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
-                    .clickable(enabled = !loading) { onClick() },
+                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB))),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.width(20.dp))
@@ -824,27 +825,25 @@ private fun Dock(
 @Composable
 private fun ResultOverlay(r: BoxOpened, onDone: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
-    val p = remember { Animatable(0f) }
     val ctx = LocalContext.current
     val openBmp = remember { BoxImage.get(ctx, true) }
     val card = remember { loadAssetBitmap(ctx, "box-inside.webp") }
     val good = r.kind != "none"
 
-    LaunchedEffect(Unit) {
-        p.animateTo(1f, tween(420))
-        shown = true
-    }
+    LaunchedEffect(Unit) { shown = true }
+    val pop = glassPopProgress(shown)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF1D1630).copy(alpha = 0.42f * p.value))
+            .background(Color(0xFF1D1630).copy(alpha = 0.42f * pop))
             .clickable(enabled = shown) { onDone() },
         contentAlignment = Alignment.Center,
     ) {
         Column(
             Modifier
                 .padding(24.dp)
+                .glassPop(pop)
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFFFBFBFD))
                 .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
@@ -892,9 +891,9 @@ private fun ResultOverlay(r: BoxOpened, onDone: () -> Unit) {
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
+                    .glassClickable { onDone() }
                     .clip(RoundedCornerShape(18.dp))
                     .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
-                    .clickable { onDone() }
                     .padding(horizontal = 44.dp, vertical = 13.dp),
             )
         }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -97,6 +101,7 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
     val rotation = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val wide = rememberWideScreen()
 
     DisposableEffect(Unit) {
         WheelSound.init(ctx)
@@ -171,8 +176,15 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
         }
     }
 
+    // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
+    val bd = rememberLayerBackdrop {
+        drawRect(InkBg)
+        drawContent()
+    }
     Box(Modifier.fillMaxSize()) {
-        GameBg(RemoteAssets.wheelBg, Color(0xFF0C1120), InkBg)
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            GameBg(RemoteAssets.wheelBg, Color(0xFF0C1120), InkBg)
+        }
 
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             LotteryHeader(
@@ -187,19 +199,23 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
             }
 
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (wide) 96.dp else 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ModeChip(
                     title = "免费 · 积分",
                     sub = "每次 ${info?.free?.cost ?: 0} 积分",
                     selected = mode == "free",
+                    backdrop = bd,
                     modifier = Modifier.weight(1f),
                 ) { if (!spinning) mode = "free" }
                 ModeChip(
                     title = "收费 · 抽奖券",
                     sub = "每次 ${info?.paid?.cost ?: 0} 张券",
                     selected = mode == "paid",
+                    backdrop = bd,
                     modifier = Modifier.weight(1f),
                 ) { if (!spinning) mode = "paid" }
             }
@@ -222,6 +238,7 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                         val can = info?.canCheckin == true
                         Row(
                             Modifier
+                                .glassClickable(enabled = can) { checkin() }
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     if (can) Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF)))
@@ -232,7 +249,6 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                                     if (can) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f),
                                     RoundedCornerShape(999.dp),
                                 )
-                                .clickable(enabled = can) { checkin() }
                                 .padding(horizontal = 22.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -263,7 +279,7 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
         }
 
         result?.let { r ->
-            ResultDialog(r) { result = null }
+            ResultDialog(r, bd) { result = null }
         }
 
     }
@@ -280,10 +296,10 @@ private fun LotteryHeader(points: Int, tickets: Int, onClose: () -> Unit) {
             contentDescription = "返回",
             tint = Color.White,
             modifier = Modifier
+                .glassClickable { onClose() }
                 .size(38.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.06f))
-                .clickable { onClose() }
                 .padding(8.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -335,28 +351,41 @@ private fun LoginPrompt(onNeedLogin: () -> Unit) {
 }
 
 @Composable
-private fun ModeChip(title: String, sub: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (selected) Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF)))
-                else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.03f)))
-            )
-            .border(
-                1.dp,
-                if (selected) Color.White.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.09f),
-                RoundedCornerShape(16.dp),
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+private fun ModeChip(
+    title: String,
+    sub: String,
+    selected: Boolean,
+    backdrop: Backdrop,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    LiquidGlassCard(
+        backdrop = backdrop,
+        modifier = modifier,
+        radius = 16.dp,
+        surfaceAlphaOverride = if (selected) 0.24f else 0.08f,
+        onClick = onClick,
     ) {
-        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(
-            sub,
-            color = Color.White.copy(alpha = if (selected) 0.9f else 0.45f),
-            fontSize = 11.sp,
-        )
+        if (selected) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0x558B6CFF), Color(0x443FD0FF)),
+                        ),
+                    ),
+            )
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(
+                sub,
+                color = Color.White.copy(alpha = if (selected) 0.9f else 0.45f),
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -502,14 +531,14 @@ private fun Wheel(
         Box(
             Modifier
                 .size(92.dp)
+                .glassClickable(enabled = !spinning && items.isNotEmpty()) { onSpin() }
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         listOf(Color(0xFF8B6CFF), Color(0xFF5B47C9), Color(0xFF2E2A6B)),
                     )
                 )
-                .border(3.dp, Color(0xFF0A0F1A), CircleShape)
-                .clickable(enabled = !spinning && items.isNotEmpty()) { onSpin() },
+                .border(3.dp, Color(0xFF0A0F1A), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -528,77 +557,70 @@ private fun Wheel(
 }
 
 @Composable
-private fun ResultDialog(r: LotteryResult, onClose: () -> Unit) {
+private fun ResultDialog(r: LotteryResult, backdrop: Backdrop, onClose: () -> Unit) {
     val good = r.kind != "none"
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    val progress by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 380f),
-        label = "resultIn",
-    )
+    val pop = glassPopProgress(shown)
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f * progress)).clickable { onClose() },
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f * pop))
+            .clickable { onClose() },
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .enterScale(progress)
+        LiquidGlassCard(
+            backdrop = backdrop,
+            modifier = Modifier
                 .padding(28.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF1B2233), Color(0xFF111726))))
-                .border(
-                    1.5.dp,
-                    Brush.linearGradient(listOf(Color(0xFFF86FB6), Color(0xFF3FD0FF))),
-                    RoundedCornerShape(24.dp),
-                )
-                .clickable { }
-                .padding(horizontal = 32.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .widthIn(max = 380.dp)
+                .glassPop(pop)
+                .clickable { },
+            style = LiquidGlassStyle.Panel,
+            radius = 24.dp,
+            surfaceAlphaOverride = 0.16f,
         ) {
-            Text(
-                if (good) "✦ 恭喜中奖 ✦" else "再接再厉",
-                color = if (good) Golden else Color.White.copy(alpha = 0.65f),
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                r.name,
-                color = Color.White,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Black,
-                textAlign = TextAlign.Center,
-            )
-            if (r.kind == "physical") {
-                Spacer(Modifier.height(8.dp))
-                Text("实物奖品，截图找客服领取", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+            Column(
+                Modifier.padding(horizontal = 32.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (good) "✦ 恭喜中奖 ✦" else "再接再厉",
+                    color = if (good) Golden else Color.White.copy(alpha = 0.65f),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    r.name,
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                )
+                if (r.kind == "physical") {
+                    Spacer(Modifier.height(8.dp))
+                    Text("实物奖品，截图找客服领取", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+                }
+                if (r.code.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    CodeChip(r.code)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "收下",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .glassClickable { onClose() }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
+                        .padding(horizontal = 34.dp, vertical = 10.dp),
+                )
             }
-            if (r.code.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                CodeChip(r.code)
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "收下",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
-                    .clickable { onClose() }
-                    .padding(horizontal = 34.dp, vertical = 10.dp),
-            )
         }
     }
 }
 
-/** 弹簧缩放入场 */
-private fun Modifier.enterScale(p: Float): Modifier = this.graphicsLayer {
-    val s = 0.86f + 0.14f * p
-    scaleX = s
-    scaleY = s
-    alpha = p.coerceIn(0f, 1f)
-}

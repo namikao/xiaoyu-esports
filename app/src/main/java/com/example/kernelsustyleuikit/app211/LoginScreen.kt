@@ -114,7 +114,7 @@ fun LoginScreen(onAuthed: (AuthResult) -> Unit, onClose: (() -> Unit)? = null) {
     val panel = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         launch { scrim.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
-        panel.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 360f))
+        panel.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 360f))
     }
 
     fun dismiss() {
@@ -256,11 +256,11 @@ fun LoginScreen(onAuthed: (AuthResult) -> Unit, onClose: (() -> Unit)? = null) {
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val scale = lerp(0.86f, 1f, p)
+                    val scale = lerp(0.92f, 1f, p)
                     scaleX = scale
                     scaleY = scale
                     alpha = p.coerceIn(0f, 1f)
-                    translationY = lerp(36f, 0f, p)
+                    translationY = lerp(24f, 0f, p)
                 }
                 .clip(shape)
                 .background(
@@ -556,7 +556,7 @@ private fun AuthSegmented(register: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun SegItem(text: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.fillMaxHeight().clickable { onClick() },
+        modifier.fillMaxHeight().glassClickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -654,6 +654,7 @@ private fun CodeButton(countdown: Int, sending: Boolean, onClick: () -> Unit) {
         Modifier
             .height(56.dp)
             .width(108.dp)
+            .glassClickable(enabled = enabled) { onClick() }
             .clip(RoundedCornerShape(14.dp))
             .background(
                 if (enabled) Brush.horizontalGradient(listOf(Cyan.copy(alpha = 0.26f), Blue.copy(alpha = 0.26f)))
@@ -663,8 +664,7 @@ private fun CodeButton(countdown: Int, sending: Boolean, onClick: () -> Unit) {
                 1.dp,
                 if (enabled) Cyan.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
                 RoundedCornerShape(14.dp),
-            )
-            .clickable(enabled = enabled) { onClick() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -682,12 +682,12 @@ private fun PrimaryButton(text: String, loading: Boolean, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(50.dp)
+            .glassClickable(enabled = !loading) { onClick() }
             .clip(shape)
             .background(
                 if (loading) Brush.horizontalGradient(listOf(Blue.copy(alpha = 0.7f), Blue.copy(alpha = 0.7f)))
                 else BrandGradient,
-            )
-            .clickable(enabled = !loading) { onClick() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (loading) {

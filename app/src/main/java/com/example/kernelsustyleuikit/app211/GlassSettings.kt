@@ -33,7 +33,13 @@ fun GlassSettingsGroup(
     modifier: Modifier = Modifier,
     content: List<@Composable () -> Unit>,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+    val enter = rememberGlassEnter(0)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .glassEnter(enter, rise = 14.dp),
+    ) {
         if (title.isNotEmpty()) {
             Text(
                 title,

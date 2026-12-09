@@ -6,6 +6,8 @@ package com.example.kernelsustyleuikit.app211
  * 表面刻意压低透明度，避免挡住自定义壁纸。
  */
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
@@ -58,7 +61,7 @@ enum class LiquidGlassStyle {
 
 @Composable
 fun LiquidGlassBox(
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     style: LiquidGlassStyle = LiquidGlassStyle.Card,
     radius: Dp = when (style) {
@@ -70,6 +73,8 @@ fun LiquidGlassBox(
     shape: Shape? = null,
     /** 额外压低/抬高表面透明度，默认用 style 配方 */
     surfaceAlphaOverride: Float? = null,
+    /** 顶部镜面高光 + 底部反光；关掉只剩模糊本体 */
+    sheen: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glassShape = shape ?: RoundedCornerShape(radius)
@@ -83,32 +88,67 @@ fun LiquidGlassBox(
     val alpha = surfaceAlphaOverride ?: surfaceAlpha
     val highlight = remember { LiquidGlassHighlight }
 
-    Box(
-        modifier
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { glassShape },
-                effects = {
-                    vibrancy()
-                    blur(blurDp.toPx(), blurDp.toPx())
-                    lens(
-                        refractionHeight = lensH.toPx(),
-                        refractionAmount = lensA.toPx(),
-                        depthEffect = style != LiquidGlassStyle.Capsule,
-                        chromaticAberration = if (style == LiquidGlassStyle.Panel) 0.12f else 0f,
+    // backdrop 为 null 时不采样（弹窗背后没有独立背景层），退化成半透明白霜面
+    val glass = if (backdrop != null) {
+        modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { glassShape },
+            effects = {
+                vibrancy()
+                blur(blurDp.toPx(), blurDp.toPx())
+                lens(
+                    refractionHeight = lensH.toPx(),
+                    refractionAmount = lensA.toPx(),
+                    depthEffect = style != LiquidGlassStyle.Capsule,
+                    chromaticAberration = if (style == LiquidGlassStyle.Panel) 0.12f else 0f,
+                )
+            },
+            highlight = { highlight.copy(alpha = highlightAlpha) },
+            onDrawSurface = {
+                drawRect(surfaceBase.copy(alpha = alpha))
+                // 镜面高光画在表面层（内容之前），不会盖住文字
+                if (sheen) {
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.16f * highlightAlpha),
+                            0.30f to Color.White.copy(alpha = 0.03f * highlightAlpha),
+                            0.62f to Color.Transparent,
+                            1f to Color.White.copy(alpha = 0.05f * highlightAlpha),
+                        ),
                     )
-                },
-                highlight = { highlight.copy(alpha = highlightAlpha) },
-                onDrawSurface = { drawRect(surfaceBase.copy(alpha = alpha)) },
+                }
+            },
+        )
+    } else {
+        modifier
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = (alpha + 0.07f).coerceAtMost(0.9f)),
+                        Color.White.copy(alpha = alpha * 0.82f),
+                    ),
+                ),
+                glassShape,
             )
-            .clip(glassShape),
+            // 没有模糊时靠细描边 + 顶部高光保持玻璃感
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f)),
+                ),
+                glassShape,
+            )
+    }
+
+    Box(
+        glass.clip(glassShape),
         content = content,
     )
 }
 
 @Composable
 fun LiquidGlassColumn(
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     style: LiquidGlassStyle = LiquidGlassStyle.Card,
     radius: Dp = when (style) {
@@ -138,3 +178,37 @@ private data class GlassParams(
     val surfaceAlpha: Float,
     val highlightAlpha: Float,
 )
+
+/**
+ * 带入场 + 按压缩放的玻璃卡，页面里的卡片统一走这个。
+ * [index] 用来做 30~40ms 的列表 stagger（前 8 项生效）。
+ */
+@Composable
+fun LiquidGlassCard(
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+    index: Int = 0,
+    style: LiquidGlassStyle = LiquidGlassStyle.Card,
+    radius: Dp = when (style) {
+        LiquidGlassStyle.Panel -> 26.dp
+        LiquidGlassStyle.Card -> 18.dp
+        LiquidGlassStyle.Capsule -> 16.dp
+    },
+    surfaceAlphaOverride: Float? = null,
+    /** 列表 item 用 false：只做半透明 + 高光 + 描边，不给每个 item 单独开 blur */
+    blur: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val enter = rememberGlassEnter(index)
+    val click = onClick
+    val clickMod = if (click != null) Modifier.glassClickable { click() } else Modifier
+    LiquidGlassBox(
+        backdrop = if (blur) backdrop else null,
+        modifier = modifier.glassEnter(enter).then(clickMod),
+        style = style,
+        radius = radius,
+        surfaceAlphaOverride = surfaceAlphaOverride,
+        content = content,
+    )
+}
