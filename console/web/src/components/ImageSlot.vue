@@ -72,4 +72,15 @@ async function copy() {
   margin-top: 10px;
   flex-wrap: wrap;
 }
+@media (max-width: 768px) {
+  .xy-slot {
+    min-height: 120px;
+  }
+  .xy-slot img {
+    height: 140px;
+  }
+  .row .arco-btn {
+    flex: 1 1 0;
+  }
+}
 </style>

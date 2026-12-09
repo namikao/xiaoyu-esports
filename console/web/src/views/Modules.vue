@@ -5,14 +5,21 @@
         <h2 class="xy-title">Start 模块</h2>
         <p class="xy-sub">App「启动」页的模块卡片；SO 由这里上传，服务器会打共享 APK</p>
       </div>
-      <a-space>
+      <a-space wrap>
         <a-button :loading="loading" @click="load">刷新</a-button>
         <a-button type="primary" @click="openCreate">新建模块</a-button>
       </a-space>
     </div>
 
     <div class="xy-card">
-      <a-table :data="items" :loading="loading" :pagination="false" row-key="id" size="small">
+      <a-table
+        :data="items"
+        :loading="loading"
+        :pagination="false"
+        row-key="id"
+        size="small"
+        :scroll="{ x: 'max-content' }"
+      >
         <template #columns>
           <a-table-column title="#" data-index="id" :width="56" />
           <a-table-column title="名称" data-index="title" ellipsis />
@@ -29,7 +36,7 @@
               <span v-else class="xy-sub">未上传</span>
             </template>
           </a-table-column>
-          <a-table-column title="操作" :width="230">
+          <a-table-column title="操作" :width="230" fixed="right">
             <template #cell="{ record }">
               <a-button size="mini" @click="openEdit(record)">编辑</a-button>
               <a-button size="mini" style="margin-left: 6px" :loading="uploadingId === record.id" @click="pickSo(record)">
@@ -46,7 +53,14 @@
 
     <input ref="soEl" type="file" accept=".so" hidden @change="onSo" />
 
-    <a-modal v-model:visible="visible" :title="form.id ? '编辑模块' : '新建模块'" width="560px" @ok="save" :ok-loading="saving">
+    <a-modal
+      v-model:visible="visible"
+      :title="form.id ? '编辑模块' : '新建模块'"
+      width="560px"
+      :fullscreen="isMobile"
+      @ok="save"
+      :ok-loading="saving"
+    >
       <a-form :model="form" layout="vertical">
         <a-form-item label="名称" required>
           <a-input v-model="form.title" :max-length="80" />
@@ -72,9 +86,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { api, fmtSize } from '../api'
+
+const mq = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mq.matches)
+const onMq = (e) => (isMobile.value = e.matches)
 
 const items = ref([])
 const loading = ref(false)
@@ -174,7 +192,11 @@ async function onSo(e) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  mq.addEventListener('change', onMq)
+  load()
+})
+onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
 
 <style scoped>
@@ -189,5 +211,23 @@ onMounted(load)
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 10px;
+}
+/* 全局 style.css 把 td 背景设成全透明，固定列横向滚动时下层内容会透出来 */
+:deep(.arco-table-col-fixed-right) {
+  background: #111827 !important;
+}
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
 }
 </style>

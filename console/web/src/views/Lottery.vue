@@ -93,7 +93,14 @@
             <div class="xy-sub">点「编辑」可以改名称、类型、权重、库存</div>
           </div>
         </div>
-        <a-table :data="prizes" :loading="loading" :pagination="false" row-key="id" size="small" :scroll="{ x: 720 }">
+        <a-table
+          :data="prizes"
+          :loading="loading"
+          :pagination="false"
+          row-key="id"
+          size="small"
+          :scroll="{ x: 'max-content' }"
+        >
           <template #columns>
             <a-table-column title="奖品" data-index="name" :width="180" />
             <a-table-column title="类型" :width="100">
@@ -115,7 +122,7 @@
                 <a-switch :model-value="!!record.enabled" @change="(v) => toggle(record, !!v)" />
               </template>
             </a-table-column>
-            <a-table-column title="操作" :width="210">
+            <a-table-column title="操作" :width="210" fixed="right">
               <template #cell="{ record }">
                 <a-button v-if="record.kind === 'card'" size="mini" @click="openCards(record)">导入卡密</a-button>
                 <a-button size="mini" style="margin-left: 6px" @click="openEdit(record)">编辑</a-button>
@@ -152,7 +159,13 @@
       <a-button type="primary" long style="margin-top: 10px" :loading="granting" @click="grant">发放</a-button>
     </div>
 
-    <a-modal v-model:visible="cardVisible" title="导入卡密" @ok="importCards" :ok-loading="cardSaving">
+    <a-modal
+      v-model:visible="cardVisible"
+      title="导入卡密"
+      :fullscreen="isMobile"
+      @ok="importCards"
+      :ok-loading="cardSaving"
+    >
       <p class="xy-sub" style="margin-bottom: 10px">
         {{ cardTarget && cardTarget.name }}：一行一条，空白和重复的会自动跳过
       </p>
@@ -160,7 +173,13 @@
       <p class="xy-sub" style="margin-top: 8px">当前未用 {{ (cardTarget && cardTarget.card_unused) || 0 }} 条</p>
     </a-modal>
 
-    <a-modal v-model:visible="visible" :title="form.id ? '编辑奖品' : '新增奖品'" @ok="save" :ok-loading="saving">
+    <a-modal
+      v-model:visible="visible"
+      :title="form.id ? '编辑奖品' : '新增奖品'"
+      :fullscreen="isMobile"
+      @ok="save"
+      :ok-loading="saving"
+    >
       <a-form :model="form" layout="vertical">
         <a-form-item label="转盘 / 奖池">
           <a-radio-group v-model="form.mode">
@@ -198,7 +217,7 @@
             <a-input-number v-model="form.sort_order" :min="0" :max="9999" style="width: 100%" />
           </a-form-item>
         </div>
-        <a-space size="large">
+        <a-space size="large" wrap>
           <a-switch v-model="form.enabled" /><span style="margin-left: 6px">启用</span>
           <a-switch :model-value="!!form.is_hidden" @change="(v) => (form.is_hidden = v ? 1 : 0)" />
           <span>隐藏款（盲盒里概率很低的那种）</span>
@@ -209,9 +228,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { api } from '../api'
+
+const mq = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mq.matches)
+const onMq = (e) => (isMobile.value = e.matches)
 
 const mode = ref('free')
 const prizes = ref([])
@@ -439,7 +462,11 @@ async function grant() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  mq.addEventListener('change', onMq)
+  load()
+})
+onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
 
 <style scoped>
@@ -474,6 +501,10 @@ onMounted(load)
 .card-title {
   font-weight: 700;
   font-size: 15px;
+}
+/* 全局 style.css 把 td 背景设成全透明，固定列横向滚动时下层内容会透出来 */
+:deep(.arco-table-col-fixed-right) {
+  background: #111827 !important;
 }
 .wheel-card {
   min-width: 0;
@@ -545,12 +576,42 @@ onMounted(load)
 }
 @media (max-width: 1060px) {
   .workbench {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
+  .mode-card :deep(.arco-tabs-nav .arco-tabs-tab) {
+    margin: 0 2px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .wheel-wrap {
+    min-height: 240px;
+  }
+  .pool-preview {
+    min-height: 220px;
+  }
   .two {
     grid-template-columns: 1fr;
+  }
+  .arco-radio-group {
+    flex-wrap: wrap;
   }
 }
 </style>

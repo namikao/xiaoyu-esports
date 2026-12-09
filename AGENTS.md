@@ -4,7 +4,7 @@
 > 违反「一、Git 铁律」或「二、AI Agent 协作规则」的操作一律视为事故。
 >
 > 仓库：<https://github.com/namikao/xiaoyu-esports>（**必须保持 private**）
-> App 包名 `com.xiaoyu.dj`（定了不许改）；后端暂时与 211 电竞共用服务器。
+> App 包名 `com.xiaoyu.dj`（定了不许改）；服务器为小雨电竞专用。**管理后台只有一个：`:8081` 控制台**，旧 `:8080/admin` 已下线。
 
 ## 〇、团队
 
@@ -236,7 +236,7 @@ Agent: <工具名> <模型>
 | 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`）；**源码在仓库 `backend/`，与线上同源** |
 | 服务名 | `211-backend`（systemd，开机自启、崩溃重启） |
 | 端口 | 8080 |
-| 后台面板 | `http://189.105.81.196:8080/admin`，管理密码见 `.secrets.local.md` |
+| 后台 | 只用 `http://189.105.81.196:8081/`（控制台）；`:8080/admin` 已下线，访问会 302 跳到这里 |
 | API 文档 | `http://189.105.81.196:8080/openapi.json` |
 | 图片/模型网关 | `http://189.105.81.196:5486`（同一台机器，别动） |
 | 运营控制台 | `http://189.105.81.196:8081/`，管理密码同 8080；独立服务 `xiaoyu-console`，目录 `/opt/xiaoyu-console`（`app.py`、`static/`、`data/console.db`、`.env`） |
@@ -247,7 +247,7 @@ Agent: <工具名> <模型>
 源码在仓库 `console/`（`backend/app.py` + `web/`），部署步骤见 `console/README.md`。
 
 - 只新增：`/api/v1/appearance`（App 拉开机图/默认背景/聊天背景 `chat.bg_url`/玩法背景 `game.*`）、`/api/admin/appearance`、`/api/admin/media`、`/api/admin/apk`（更新包传 `xiaoyu/apk/`，控制台「版本更新」页发布 `apk_*` 配置）
-- 其余 `/api/admin/*` 全部 httpx 反代到 8080，**不改 8080 的 app.py**；旧后台 `:8080/admin` 保留
+- 其余 `/api/admin/*` 全部 httpx 反代到 8080，**不改 8080 的 app.py**；旧后台 `:8080/admin` **已下线**，`/` 与 `/admin` 302 到控制台
 - 图片存对象存储，不占服务器磁盘；`.env` 里的 S3 凭证只放服务器（600），禁止进仓库
 - 改后端：`scp console/backend/app.py root@…:/opt/xiaoyu-console/app.py && systemctl restart xiaoyu-console`
 - 改前端：`cd console/web && npm run build`，产物同步到 `/opt/xiaoyu-console/static/`
@@ -313,7 +313,7 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 - `lottery_api.py`：转盘 / 刮刮乐 / 盲盒 / 兑换码及对应后台接口。
 - `service_api.py`：客服私信、已读回执、S3 聊天归档、客服后台。
 - `module_apk.py` + `module_apk_assets/`：运营模块 APK 生成（`module.keystore` 不入库）。
-- `static/admin.html`：旧管理后台 `:8080/admin`；新控制台在 `console/`。
+- `static/admin.html` 已删除；管理统一走 `console/`（:8081）。
 - 路由模块从 `app.py` 导入 `db`、`now_iso`、`require_admin`、`require_user` 等工具，`app.py` 末尾 `include_router`。
 - 部署：`export XY_PASS=...; bash backend/scripts/deploy.sh`（会语法检查、scp、重启、确认 active）。
 - **`ADMIN_PASSWORD` 没有默认值**，线上靠 systemd 的 `Environment=ADMIN_PASSWORD=...`；本地跑必须先 export。

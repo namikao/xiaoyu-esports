@@ -4,7 +4,7 @@
 小雨电竞 · 运营控制台后端 (FastAPI + SQLite + RainYun 对象存储)
 ------------------------------------------------------------
 - 外观配置（开机 Logo / 默认背景）自己管，图片传对象存储
-- 其余后台接口（公告/模块/反馈/聊天/动态/配置/发信）反代到 127.0.0.1:8080
+- 其余后台接口（公告/模块/反馈/聊天/配置/发信）反代到 127.0.0.1:8080
 - 前端 Vue 构建产物放 ./static
 
 环境变量见 .env.example
@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
 import os
 import re
 import sqlite3
@@ -64,7 +66,7 @@ MAX_IMAGE = 8 * 1024 * 1024
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 MAX_APK = 300 * 1024 * 1024
 
-APPS = ("xiaoyu", "211")
+APPS = ("xiaoyu",)
 SLOTS = {
     "boot.logo_url": "开机 Logo",
     "bg.portrait_url": "默认背景（竖屏）",
@@ -153,24 +155,42 @@ def upstream_config() -> dict[str, str]:
     return _cfg_cache["data"]
 
 
-_sid_cache: dict[str, float] = {}
+# ------------------------------------------------------------------ 登录（控制台独立账号）
+CONSOLE_USER = os.environ.get("CONSOLE_USER", "xiaoyu")
+CONSOLE_PASS = os.environ.get("CONSOLE_PASS", "")  # 必须由 .env 提供，仓库不留默认密码
+SERVICE_KEY = os.environ.get("SERVICE_KEY", "")   # 反代给 8080 的共享密钥
+SESSION_TTL = 7 * 24 * 3600
+_sessions: dict[str, float] = {}
+
+
+class LoginIn(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/api/admin/login")
+def console_login(payload: LoginIn, response: Response) -> dict[str, Any]:
+    if not CONSOLE_PASS:
+        raise HTTPException(status_code=500, detail="服务端未配置 CONSOLE_PASS")
+    if payload.username.strip() != CONSOLE_USER or not hmac.compare_digest(payload.password, CONSOLE_PASS):
+        raise HTTPException(status_code=401, detail="用户名或密码不对")
+    sid = secrets.token_urlsafe(24)
+    _sessions[sid] = time.time() + SESSION_TTL
+    response.set_cookie(COOKIE_NAME, sid, httponly=True, samesite="lax", max_age=SESSION_TTL)
+    return {"ok": True}
+
+
+@app.post("/api/admin/logout")
+def console_logout(response: Response, sid: Optional[str] = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
+    if sid:
+        _sessions.pop(sid, None)
+    response.delete_cookie(COOKIE_NAME)
+    return {"ok": True}
 
 
 def require_admin(sid: Optional[str] = Cookie(default=None, alias=COOKIE_NAME)) -> str:
-    if not sid:
-        raise HTTPException(status_code=401, detail="未登录")
-    if _sid_cache.get(sid, 0) > time.time():
-        return sid
-    try:
-        with httpx.Client(timeout=5) as c:
-            r = c.get(f"{UPSTREAM}/api/admin/me", headers={"cookie": f"{COOKIE_NAME}={sid}"})
-    except Exception:
-        raise HTTPException(status_code=503, detail="主服务暂时连不上，稍后再试")
-    if r.status_code != 200:
-        raise HTTPException(status_code=401, detail="未登录")
-    _sid_cache[sid] = time.time() + 60
-    if len(_sid_cache) > 200:
-        _sid_cache.clear()
+    if not sid or _sessions.get(sid, 0) <= time.time():
+        raise HTTPException(status_code=401, detail="未登录或登录已过期")
     return sid
 
 
@@ -429,9 +449,11 @@ PROXY_HEADERS = ("content-type", "content-disposition", "cookie", "authorization
 
 
 @app.api_route("/api/admin/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-async def proxy_admin(path: str, request: Request) -> Response:
+async def proxy_admin(path: str, request: Request, _: str = Depends(require_admin)) -> Response:
     body = await request.body()
     headers = {k: v for k, v in request.headers.items() if k.lower() in PROXY_HEADERS}
+    if SERVICE_KEY:
+        headers["x-service-key"] = SERVICE_KEY
     try:
         async with httpx.AsyncClient(timeout=180) as c:
             r = await c.request(

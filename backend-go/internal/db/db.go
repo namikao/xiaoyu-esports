@@ -1,0 +1,223 @@
+package db
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Schema 与 Python 版 SCHEMA + SOCIAL_SCHEMA 逐字一致（表名/列名/默认值），
+// 保证和线上 211.db 共用同一份数据文件。
+const Schema = `
+CREATE TABLE IF NOT EXISTS meta (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS announcements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    published INTEGER NOT NULL DEFAULT 1,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_config (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL DEFAULT '',
+    app_version TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '其他',
+    contact TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    reply TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    nick TEXT NOT NULL DEFAULT '',
+    pwd_hash TEXT NOT NULL,
+    last_seen TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_tokens (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_user ON user_tokens(user_id);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+    email TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    sent_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS start_modules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    badge INTEGER NOT NULL DEFAULT 0,
+    online INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_start_modules_sort ON start_modules(sort_order, id);
+`
+
+// 与 Python init_db() 的第一条公告/默认配置相同，只在空库时写入。
+var defaultAnnouncement = [3]string{
+	"致亲爱的用户家人们",
+	"服务器在升级哦，你们反馈的卡顿，官方自掏腰包更换更快更流畅的服务器供家人们使用，" +
+		"谢谢各位朋友们的支持，你们发的短视频我们都看到了，每一条建议我们都在认真核对。",
+	"致亲爱的用户家人们：\n\n" +
+		"最近大家反馈的卡顿问题，我们已经确认为服务器带宽与节点线路导致的，" +
+		"官方自掏腰包把服务器整体升级到更高规格、更快更稳定的线路，预计近几日完成切换，" +
+		"期间可能会有短暂波动，请大家耐心等待。\n\n" +
+		"谢谢各位朋友们的支持，你们发的短视频和每一条留言我们都看到了。" +
+		"后续我们会把公告、反馈、聊天等功能逐步接到这里，做到「有问题当场提，有更新第一时间知道」。\n\n" +
+		"—— 小雨电竞 运营组",
+}
+
+var defaultConfig = [][2]string{
+	{"app_min_version", "1"},
+	{"announcement_sound", "0"},
+	{"shop_url", "https://www.391fk.com/shop/ams"},
+	{"notice_tip", ""},
+}
+
+var cnTZ = time.FixedZone("CST", 8*3600)
+
+func nowISO() string {
+	return time.Now().In(cnTZ).Format("2006-01-02 15:04:05")
+}
+
+type Store struct {
+	DB *sql.DB
+}
+
+// Open 打开 SQLite 并建表；DB_PATH 与 Python 版共用，默认 ./data/211.db。
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	d, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	d.SetMaxOpenConns(1) // SQLite 单写者，串行化避免 database is locked
+	if _, err := d.Exec(Schema); err != nil {
+		d.Close()
+		return nil, err
+	}
+	s := &Store{DB: d}
+	if err := s.ensureStartModuleColumns(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	if err := s.seed(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// ensureStartModuleColumns 对应 Python 的 _ensure_start_module_so_columns（老库补列）。
+func (s *Store) ensureStartModuleColumns() error {
+	rows, err := s.DB.Query(`PRAGMA table_info(start_modules)`)
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range [][2]string{
+		{"so_name", "TEXT NOT NULL DEFAULT ''"},
+		{"so_stored", "TEXT NOT NULL DEFAULT ''"},
+		{"apk_stored", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if !cols[c[0]] {
+			if _, err := s.DB.Exec("ALTER TABLE start_modules ADD COLUMN " + c[0] + " " + c[1]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) seed() error {
+	t := nowISO()
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM announcements`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := s.DB.Exec(
+			`INSERT INTO announcements(title, summary, content, published, pinned, created_at, updated_at)
+			 VALUES (?,?,?,1,1,?,?)`,
+			defaultAnnouncement[0], defaultAnnouncement[1], defaultAnnouncement[2], t, t,
+		); err != nil {
+			return err
+		}
+	}
+	for _, kv := range defaultConfig {
+		if _, err := s.DB.Exec(
+			`INSERT OR IGNORE INTO app_config(k, v, updated_at) VALUES (?,?,?)`, kv[0], kv[1], t,
+		); err != nil {
+			return err
+		}
+	}
+	var dummy string
+	err := s.DB.QueryRow(`SELECT v FROM meta WHERE k='secret'`).Scan(&dummy)
+	if err == sql.ErrNoRows {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return err
+		}
+		if _, err := s.DB.Exec(`INSERT INTO meta(k, v) VALUES ('secret', ?)`, hex.EncodeToString(b)); err != nil {
+			return err
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read meta secret: %w", err)
+	}
+	return nil
+}

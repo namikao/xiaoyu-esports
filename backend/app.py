@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-211 电竞 · 后端服务 (FastAPI + SQLite)
+小雨电竞 · 后端服务 (FastAPI + SQLite)
 ------------------------------------------------
 一个文件起全套：官方公告 / App 配置 / 意见反馈 / 客服私信 / 抽奖 / 后台管理面板。
 
@@ -41,7 +41,7 @@ except Exception:
     Fernet = None
 
 from fastapi import Cookie, Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -169,7 +169,7 @@ DEFAULT_ANNOUNCEMENT = (
     "期间可能会有短暂波动，请大家耐心等待。\n\n"
     "谢谢各位朋友们的支持，你们发的短视频和每一条留言我们都看到了。"
     "后续我们会把公告、反馈、聊天等功能逐步接到这里，做到「有问题当场提，有更新第一时间知道」。\n\n"
-    "—— 211 电竞 运营组",
+    "—— 小雨电竞 运营组",
 )
 
 DEFAULT_CONFIG = {
@@ -242,7 +242,12 @@ def check_session(sid: Optional[str]) -> bool:
     return bool(row and row["expires_at"] > time.time())
 
 
-def require_admin(sid: Optional[str] = Cookie(default=None, alias=COOKIE_NAME)) -> str:
+SERVICE_KEY = os.environ.get("SERVICE_KEY", "")  # 控制台反代用的共享密钥
+
+
+def require_admin(request: Request, sid: Optional[str] = Cookie(default=None, alias=COOKIE_NAME)) -> str:
+    if SERVICE_KEY and hmac.compare_digest(request.headers.get("x-service-key", ""), SERVICE_KEY):
+        return "console"
     if not check_session(sid):
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     return sid
@@ -287,7 +292,7 @@ class FeedbackPatch(BaseModel):
     reply: Optional[str] = None
 
 
-app = FastAPI(title="211 电竞 后端", version="0.1.0", docs_url="/api/docs", redoc_url=None)
+app = FastAPI(title="小雨电竞 后端", version="0.1.0", docs_url="/api/docs", redoc_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -305,7 +310,7 @@ def _startup() -> None:
 # --------------------------------------------------------------------------- 公开接口
 @app.get("/api/v1/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "service": "211-esports-backend", "time": now_iso()}
+    return {"ok": True, "service": "xiaoyu-esports-backend", "time": now_iso()}
 
 
 @app.get("/api/v1/announcements")
@@ -818,10 +823,14 @@ def admin_patch_feedback(item_id: int, payload: FeedbackPatch, _: str = Depends(
 
 
 # --------------------------------------------------------------------------- 管理面板
+# 旧 admin.html 已下线，管理统一走 :8081 控制台
+CONSOLE_URL = os.environ.get("CONSOLE_URL", "http://189.105.81.196:8081/")
+
+
 @app.get("/admin", include_in_schema=False)
 @app.get("/", include_in_schema=False)
-def admin_page() -> FileResponse:
-    return FileResponse(BASE_DIR / "static" / "admin.html", media_type="text/html; charset=utf-8")
+def admin_page() -> RedirectResponse:
+    return RedirectResponse(CONSOLE_URL, status_code=302)
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -957,13 +966,13 @@ def _send_mail(to_email: str, code: str) -> bool:
         from email.header import Header
 
         msg = MIMEText(
-            f"你的 211 电竞验证码：\n\n        【 {code} 】\n\n10 分钟内有效。\n如果不是你本人操作，请忽略这封邮件。\n\n—— 211 电竞",
+            f"你的 小雨电竞验证码：\n\n        【 {code} 】\n\n10 分钟内有效。\n如果不是你本人操作，请忽略这封邮件。\n\n—— 小雨电竞",
             "plain",
             "utf-8",
         )
-        msg["Subject"] = Header("211 电竞 · 注册验证码", "utf-8")
+        msg["Subject"] = Header("小雨电竞 · 注册验证码", "utf-8")
         from email.utils import formataddr
-        msg["From"] = formataddr(("211电竞", mail_user), "utf-8")
+        msg["From"] = formataddr(("小雨电竞", mail_user), "utf-8")
         msg["To"] = to_email
         with smtplib.SMTP_SSL(mail_host, mail_port, timeout=12) as s:
             s.login(mail_user, mail_pass)

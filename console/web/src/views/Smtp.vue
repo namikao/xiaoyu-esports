@@ -124,4 +124,16 @@ onMounted(load)
   display: flex;
   gap: 10px;
 }
+@media (max-width: 768px) {
+  .two {
+    grid-template-columns: 1fr;
+  }
+  .test {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .test .arco-btn {
+    width: 100%;
+  }
+}
 </style>

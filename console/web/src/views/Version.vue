@@ -222,4 +222,25 @@ onMounted(load)
     grid-template-columns: 1fr;
   }
 }
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
+  .banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .banner .arco-btn {
+    width: 100%;
+  }
+}
 </style>
