@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.blur.Backdrop
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +106,7 @@ private val ChatInk = Color(0xFFE7E9EA)
  * 两边都有红色未读角标，点进会话读掉就清零。
  */
 @Composable
-fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit) {
+fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdrop) {
     var agents by remember { mutableStateOf<List<ServiceAgent>>(emptyList()) }
     var meAgent by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf<List<ServiceThread>>(emptyList()) }
@@ -147,51 +150,23 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit) {
     }
 
     var menuOpen by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             PageHead(
                 title = if (meAgent) "我的会话" else "客服",
                 sub = if (meAgent) "用户发给你的私信都在这里" else "有问题直接找客服私信，看到就会回",
                 trailing = {
-                    Box {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "菜单",
-                            tint = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable { menuOpen = true }
-                                .padding(8.dp),
-                        )
-                        if (menuOpen) {
-                            Popup(
-                                alignment = Alignment.TopEnd,
-                                offset = IntOffset(0, with(LocalDensity.current) { 48.dp.roundToPx() }),
-                                onDismissRequest = { menuOpen = false },
-                                properties = PopupProperties(focusable = true),
-                            ) {
-                                ServiceMenuCard(
-                                    onLottery = {
-                                        menuOpen = false
-                                        LotteryState.open = true
-                                    },
-                                    onScratch = {
-                                        menuOpen = false
-                                        ScratchState.open = true
-                                    },
-                                    onBox = {
-                                        menuOpen = false
-                                        BoxState.open = true
-                                    },
-                                    onRedeem = {
-                                        menuOpen = false
-                                        RedeemState.open = true
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = "菜单",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { menuOpen = true }
+                            .padding(8.dp),
+                    )
                 },
             )
 
@@ -231,14 +206,57 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit) {
                     }
                 }
             }
+        }
+
+        if (menuOpen) {
+            // 点空白关菜单；菜单用液态玻璃，和更新横幅同一套
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { menuOpen = false },
+            )
+            Box(
+                Modifier.fillMaxSize().padding(top = 58.dp, end = 20.dp),
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                ServiceMenuCard(
+                    backdrop = backdrop,
+                    onLottery = {
+                        menuOpen = false
+                        LotteryState.open = true
+                    },
+                    onScratch = {
+                        menuOpen = false
+                        ScratchState.open = true
+                    },
+                    onBox = {
+                        menuOpen = false
+                        BoxState.open = true
+                    },
+                    onRank = {
+                        menuOpen = false
+                        QiuqiuState.open = true
+                    },
+                    onRedeem = {
+                        menuOpen = false
+                        RedeemState.open = true
+                    },
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun ServiceMenuCard(
+    backdrop: Backdrop,
     onLottery: () -> Unit,
     onScratch: () -> Unit,
     onBox: () -> Unit,
+    onRank: () -> Unit,
     onRedeem: () -> Unit,
 ) {
     var shown by remember { mutableStateOf(false) }
@@ -248,19 +266,21 @@ private fun ServiceMenuCard(
         animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
         label = "menuIn",
     )
-    Column(
-        Modifier
+    LiquidGlassBox(
+        backdrop = backdrop,
+        modifier = Modifier
+            .width(200.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 alpha = scale.coerceIn(0f, 1f)
-            }
-            .width(200.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF1E2739), Color(0xFF101725))))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-            .padding(8.dp),
+            },
+        style = LiquidGlassStyle.Panel,
+        radius = 20.dp,
     ) {
+        // 壁纸再亮，白字也清楚
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.38f)))
+        Column(Modifier.padding(8.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -352,6 +372,34 @@ private fun ServiceMenuCard(
                 Text("一盒一奖 · 拆到才知道", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
             }
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(13.dp))
+                .clickable { onRank() }
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF3FD0FF), Color(0xFF57E0B8)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Leaderboard,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("查排名", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("球球号 · 排名 / 批量", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
+            }
+        }
         Box(
             Modifier
                 .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -386,6 +434,7 @@ private fun ServiceMenuCard(
                 Text("兑换码", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text("输入卡密 · 积分 / 抽奖券", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
             }
+        }
         }
     }
 }

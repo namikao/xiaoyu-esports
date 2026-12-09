@@ -278,7 +278,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                     )
                     Tab.Start -> StartTab(backdrop = bgBackdrop)
                     Tab.Shop -> Unit
-                    Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest)
+                    Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest, backdrop = bgBackdrop)
                     Tab.Settings -> {
                         val s = session
                         if (s == null) GuestSettings(backdrop = bgBackdrop, onLogin = onLoginRequest)
@@ -366,6 +366,9 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                 onNeedLogin = onLoginRequest,
                 onClose = { BoxState.open = false },
             )
+        }
+        if (QiuqiuState.open) {
+            QiuqiuOverlay(onClose = { QiuqiuState.open = false })
         }
         if (RedeemState.open) {
             RedeemOverlay(

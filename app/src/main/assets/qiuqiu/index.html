@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script>
+(function(){
+  if (!window.QBTool) return;
+  var seq = 0, waiters = {};
+  window.__qbDone = function(id, status, text){
+    var cb = waiters[id]; delete waiters[id];
+    if (cb) cb(status, text);
+  };
+  var orig = window.fetch;
+  window.fetch = function(input, init){
+    init = init || {};
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.indexOf('/api/') !== 0) return orig ? orig(input, init) : Promise.reject(new Error('no fetch'));
+    var method = (init.method || 'GET').toUpperCase();
+    var body = typeof init.body === 'string' ? init.body : '';
+    var id = ++seq;
+    return new Promise(function(resolve){
+      waiters[id] = function(status, text){
+        resolve(new Response(text, {status: status, headers: {'Content-Type': 'application/json'}}));
+      };
+      QBTool.request(id, method, url, body);
+    });
+  };
+})();
+</script>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff8f6">
+<title>查排名 · 小雨电竞</title>
+<style>
+:root{
+  --primary:#b3261e; --on-primary:#fff;
+  --primary-container:#ffdad6; --on-primary-container:#410002;
+  --secondary:#4a4458; --secondary-container:#e8def8; --on-secondary-container:#1d192b;
+  --tertiary:#006a6a; --tertiary-container:#9cf1f1;
+  --surface:#fffbfe; --surface-1:#fff2f0; --surface-2:#ffece9;
+  --surface-variant:#f5dedb; --on-surface:#1c1b1f; --on-surface-variant:#534341;
+  --outline:#857371; --error:#ba1a1a; --error-container:#ffdad6;
+  --radius:20px; --radius-sm:12px;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --primary:#ffb4ab; --on-primary:#690005;
+    --primary-container:#93000a; --on-primary-container:#ffdad6;
+    --secondary:#cfc0e8; --secondary-container:#4a4458; --on-secondary-container:#e8def8;
+    --tertiary:#80d5d5; --tertiary-container:#004f4f;
+    --surface:#1c1b1f; --surface-1:#211f22; --surface-2:#262326;
+    --surface-variant:#534341; --on-surface:#e6e1e5; --on-surface-variant:#d8c2c0;
+    --outline:#a1908e; --error:#ffb4ab; --error-container:#93000a;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 2px 8px rgba(0,0,0,.3);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;background:var(--surface);color:var(--on-surface);
+  font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:15px;line-height:1.55;padding-bottom:40px;
+}
+.wrap{max-width:860px;margin:0 auto;padding:0 16px}
+header.top{
+  position:sticky;top:0;z-index:10;background:var(--surface);
+  border-bottom:1px solid var(--surface-variant);
+}
+.top-inner{max-width:860px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:14px 16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 4px var(--primary-container)}
+.spacer{flex:1}
+.badge{
+  font-size:12px;padding:4px 10px;border-radius:999px;
+  background:var(--secondary-container);color:var(--on-secondary-container);
+}
+.tabs{display:flex;gap:4px;padding:0 16px 10px;max-width:860px;margin:0 auto;overflow-x:auto}
+.tabs button{
+  border:0;background:transparent;color:var(--on-surface-variant);
+  padding:10px 16px;border-radius:999px;font-size:14px;font-weight:500;cursor:pointer;
+  white-space:nowrap;transition:.15s;
+}
+.tabs button[aria-selected="true"]{background:var(--secondary-container);color:var(--on-secondary-container)}
+h1{font-size:26px;line-height:1.25;margin:22px 0 6px;font-weight:600}
+.sub{color:var(--on-surface-variant);font-size:14px;margin:0 0 18px}
+.card{
+  background:var(--surface-1);border-radius:var(--radius);padding:18px;margin-bottom:14px;
+  box-shadow:var(--shadow);
+}
+.card h2{font-size:16px;margin:0 0 4px;font-weight:600}
+.card .hint{color:var(--on-surface-variant);font-size:13px;margin:0 0 14px}
+label.f{display:block;font-size:13px;color:var(--on-surface-variant);margin:12px 0 6px}
+input[type=text],input[type=number],select,textarea{
+  width:100%;padding:13px 14px;font-size:15px;font-family:inherit;
+  border:1px solid var(--outline);border-radius:var(--radius-sm);
+  background:var(--surface);color:var(--on-surface);outline:none;transition:.15s;
+}
+input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-container)}
+textarea{min-height:88px;resize:vertical;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 2px}
+.seg label{
+  flex:1;min-width:110px;text-align:center;padding:11px 12px;border-radius:var(--radius-sm);
+  border:1px solid var(--outline);cursor:pointer;font-size:14px;transition:.15s;
+}
+.seg input{display:none}
+.seg input:checked + span{font-weight:600}
+.seg label:has(input:checked){background:var(--secondary-container);border-color:transparent;color:var(--on-secondary-container)}
+button.primary{
+  width:100%;margin-top:16px;padding:15px;border:0;border-radius:999px;
+  background:var(--primary);color:var(--on-primary);font-size:15px;font-weight:600;
+  cursor:pointer;transition:.15s;
+}
+button.primary:disabled{opacity:.5;cursor:not-allowed}
+button.primary:active{transform:scale(.99)}
+button.tonal{
+  padding:10px 18px;border:0;border-radius:999px;background:var(--secondary-container);
+  color:var(--on-secondary-container);font-size:14px;font-weight:500;cursor:pointer;
+}
+button.ghost{
+  padding:8px 14px;border:1px solid var(--outline);border-radius:999px;background:transparent;
+  color:var(--on-surface);font-size:13px;cursor:pointer;
+}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.status{margin-top:12px;font-size:13px;color:var(--on-surface-variant);min-height:20px}
+.status.err{color:var(--error)}
+.result{margin-top:16px;display:none}
+.result.show{display:block}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:8px 14px;font-size:14px;margin:12px 0 0}
+.kv dt{color:var(--on-surface-variant);font-size:13px}
+.kv dd{margin:0;font-weight:500;word-break:break-all}
+.big{font-size:32px;font-weight:600;color:var(--primary);line-height:1.15;margin:6px 0 2px}
+pre{
+  background:var(--surface-2);border-radius:var(--radius-sm);padding:14px;overflow:auto;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;
+  margin:12px 0 0;max-height:320px;
+}
+.pill{display:inline-block;font-size:12px;padding:3px 10px;border-radius:999px;background:var(--tertiary-container);color:#002020}
+.pill.warn{background:var(--error-container);color:#410002}
+.task{border-radius:var(--radius-sm);background:var(--surface-2);padding:12px 14px;margin-bottom:8px}
+.task-head{display:flex;gap:10px;align-items:center;font-size:14px}
+.task-head b{flex:1;font-weight:600}
+.task-meta{font-size:12.5px;color:var(--on-surface-variant);margin-top:4px}
+.bar{height:6px;border-radius:999px;background:var(--surface-variant);margin-top:8px;overflow:hidden}
+.bar > i{display:block;height:100%;background:var(--primary);border-radius:999px;transition:width .3s}
+.log{margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--on-surface-variant);max-height:180px;overflow:auto}
+.log div{padding:2px 0;border-bottom:1px dashed var(--surface-variant)}
+.hide{display:none!important}
+code{background:var(--surface-2);padding:1px 6px;border-radius:6px;font-size:13px}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <span class="dot"></span>
+    <span class="brand">球宝工具</span>
+    <span class="spacer"></span>
+    <span class="badge" id="health">检测中…</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-rank" aria-selected="true" data-pane="pane-rank">排名查询</button>
+    <button role="tab" id="tab-access" aria-selected="false" data-pane="pane-access">访问任务</button>
+    <button role="tab" id="tab-api" aria-selected="false" data-pane="pane-api">接口说明</button>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- ============ 排名查询 ============ -->
+  <section id="pane-rank">
+    <h1>查排名</h1>
+    <p class="sub">输入球球号、完整文字 ID，或用排名数字反查账号。</p>
+
+    <div class="card">
+      <div class="seg" id="rank-mode">
+        <label><input type="radio" name="rmode" value="forward" checked><span>球球号 / 文字 ID</span></label>
+        <label><input type="radio" name="rmode" value="reverse"><span>排名反查</span></label>
+      </div>
+
+      <label class="f" id="rank-label" for="rank-input">球球号或完整文字 ID</label>
+      <input id="rank-input" type="text" autocomplete="off" maxlength="64" placeholder="例如 1647763 或文字ID">
+
+      <button class="primary" id="rank-go">查询排名</button>
+      <p class="status" id="rank-status"></p>
+
+      <div class="result" id="rank-result">
+        <span class="pill">查询结果</span>
+        <div class="big" id="r-rank">—</div>
+        <div class="kv">
+          <dt>文字 ID</dt><dd id="r-account">—</dd>
+          <dt>球球号</dt><dd id="r-qq">—</dd>
+          <dt>UID</dt><dd id="r-uid">—</dd>
+          <dt>查询时间</dt><dd id="r-time">—</dd>
+        </div>
+        <pre id="r-raw" class="hide"></pre>
+        <div class="row" style="margin-top:12px">
+          <button class="tonal" id="r-copy">复制结果</button>
+          <button class="ghost" id="r-toggle">原始 JSON</button>
+          <button class="ghost" id="r-again">再查一次</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>批量查询</h2>
+      <p class="hint">一行一个，自动串行查询（避免触发限流）。</p>
+      <textarea id="bulk-input" placeholder="1647763&#10;1028942&#10;62542"></textarea>
+      <button class="primary" id="bulk-go">开始批量</button>
+      <p class="status" id="bulk-status"></p>
+      <pre id="bulk-out" class="hide"></pre>
+    </div>
+  </section>
+
+  <!-- ============ 访问任务 ============ -->
+  <section id="pane-access" class="hide">
+    <h1>访问任务</h1>
+    <p class="sub">服务器用池子里的账号去访问目标，提升访问量。配额按服务端分配。</p>
+
+    <div class="card">
+      <h2>当前状态</h2>
+      <div class="kv" style="margin-top:8px">
+        <dt>已分配</dt><dd id="a-assigned">—</dd>
+        <dt>队列人数</dt><dd id="a-count">—</dd>
+        <dt>可提交</dt><dd id="a-available">—</dd>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="tonal" id="a-refresh">刷新状态</button>
+        <button class="ghost" id="a-presence">发心跳</button>
+      </div>
+      <p class="status" id="a-status"></p>
+    </div>
+
+    <div class="card">
+      <h2>提交任务</h2>
+      <p class="hint">策略：访问目标账号 / 访问目标账号的访客列表（最多 20 个）。</p>
+
+      <div class="seg" id="a-mode">
+        <label><input type="radio" name="amode" value="number" checked><span>球球号</span></label>
+        <label><input type="radio" name="amode" value="name"><span>文字 ID</span></label>
+      </div>
+
+      <label class="f" for="a-target">目标账号</label>
+      <input id="a-target" type="text" autocomplete="off" maxlength="48" placeholder="输入球球号">
+
+      <label class="f" for="a-strategy">访问策略</label>
+      <select id="a-strategy">
+        <option value="profile">访问目标账号</option>
+        <option value="visitors">访问目标账号的访客列表</option>
+      </select>
+
+      <button class="primary" id="a-submit">提交访问</button>
+      <p class="status" id="a-submit-status"></p>
+    </div>
+
+    <div class="card">
+      <h2>任务列表</h2>
+      <div id="a-tasks"><p class="hint">点「刷新状态」拉取。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ 接口说明 ============ -->
+  <section id="pane-api" class="hide">
+    <h1>接口说明</h1>
+    <p class="sub">本地代理把所有跨域 / Cookie / CSRF 都替你处理好了，直接调本地接口即可。</p>
+
+    <div class="card">
+      <h2>排名查询 · <code>yexinma.xyz/rank</code></h2>
+      <pre>GET  /api/rank/session
+     → {"csrf":"...","authenticated":false}
+
+POST /api/rank/query
+     {"input":"1647763","mode":"forward"}   // 或 reverse
+     → {"id":"OIX4...","status":"queued"}
+
+GET  /api/rank/jobs/&lt;id&gt;
+     → {"status":"succeeded","result":{
+          "input":"1647763","kind":"qq","uid":"567168",
+          "rank":"567168","rankDisplay":"567168",
+          "account":"我是雷霆超人","qqId":"1647763",
+          "observedAt":1796199907844,"cached":false}}
+
+GET  /api/rank/full?input=1647763&amp;mode=forward
+     → 一步到位，内部自动提交 + 轮询</pre>
+      <p class="hint" style="margin-top:12px">
+        真实站点上还需要：同源 Origin/Referer、<code>X-QB-CSRF</code> 头、JSON 正文。代理已封装。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>访问任务 · <code>mayexin.xyz/access</code></h2>
+      <pre>GET  /api/access/state
+     → {"assigned":0,"quota":30,"count":30,"available":false,
+        "tasks":[{"target":"...","status":"已完成","done":30,"total":30,"ok":30,"fail":0}]}
+
+POST /api/access/presence
+     → {"count":30,"limit":30}          心跳，保活 + 刷新分配
+
+GET  /api/access/availability
+     → {"count":30}
+
+POST /api/access/submit
+     {"mode":"number","target":"1647763","strategy":"profile"}
+     → {"ok":true,"status":303,"message":"任务已提交"}</pre>
+      <p class="hint" style="margin-top:12px">
+        真实站点是服务端渲染表单（<code>POST /access/</code> + csrf），
+        代理负责取 csrf、带 cookie、处理 303 跳转。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>命令行直接调</h2>
+      <pre>curl "http://127.0.0.1:8899/api/rank/full?input=1647763&mode=forward"
+
+curl -X POST http://127.0.0.1:8899/api/access/submit \
+     -H "Content-Type: application/json" \
+     -d '{"mode":"number","target":"1647763","strategy":"profile"}'</pre>
+    </div>
+
+    <div class="card">
+      <h2>运行方式</h2>
+      <p class="hint" style="margin:0">
+        1. <code>python proxy.py</code><br>
+        2. 浏览器打开 <code>http://127.0.0.1:8899/</code><br>
+        3. 本页面所有请求都发往本地代理，代理再去请求两个站点。
+      </p>
+    </div>
+  </section>
+
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+function log(container, msg) {
+  const box = $(container);
+  if (!box) return;
+  const div = document.createElement('div');
+  div.textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false}) + '  ' + msg;
+  box.prepend(div);
+  while (box.children.length > 60) box.removeChild(box.lastChild);
+}
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b === btn)));
+    ['pane-rank','pane-access','pane-api'].forEach(id => $(id).classList.add('hide'));
+    $(btn.dataset.pane).classList.remove('hide');
+  });
+});
+
+/* ---------- 健康检查 ---------- */
+(async () => {
+  try {
+    const r = await fetch('/api/ping', {cache:'no-store'});
+    const j = await r.json();
+    $('health').textContent = j.ok ? '代理在线' : '代理异常';
+  } catch {
+    $('health').textContent = '代理未启动';
+    $('health').classList.add('warn');
+  }
+})();
+
+/* ================= 排名查询 ================= */
+let rmode = 'forward';
+document.querySelectorAll('input[name=rmode]').forEach(el => {
+  el.addEventListener('change', () => {
+    rmode = el.value;
+    $('rank-label').textContent = rmode === 'reverse' ? '完整排名数字' : '球球号或完整文字 ID';
+    $('rank-input').placeholder = rmode === 'reverse' ? '请输入完整排名数字' : '例如 1647763 或文字ID';
+    $('rank-go').textContent = rmode === 'reverse' ? '反查账号' : '查询排名';
+    $('rank-index') // noop
+  });
+});
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  return d.toLocaleString('zh-CN', {hour12:false});
+}
+
+async function doRank() {
+  const value = $('rank-input').value.trim();
+  if (!value) { $('rank-status').textContent = '请先输入'; $('rank-status').classList.add('err'); return; }
+  $('rank-status').classList.remove('err');
+  $('rank-status').textContent = '提交中…';
+  $('rank-go').disabled = true;
+  try {
+    const url = '/api/rank/full?input=' + encodeURIComponent(value) + '&mode=' + rmode;
+    const r = await fetch(url, {cache:'no-store'});
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '查询失败');
+    const x = j.result || {};
+    $('r-rank').textContent = x.rankDisplay || x.rank || '—';
+    $('r-account').textContent = x.account || '—';
+    $('r-qq').textContent = x.qqId || (x.qqIdUnavailableReason || '暂不可用');
+    $('r-uid').textContent = x.uid || '—';
+    $('r-time').textContent = fmtTime(x.observedAt) + (x.cached ? ' · 缓存' : '');
+    $('r-raw').textContent = JSON.stringify(j.raw || j, null, 2);
+    $('rank-result').classList.add('show');
+    $('rank-status').textContent = '查询完成。';
+  } catch (e) {
+    $('rank-status').textContent = e.message;
+    $('rank-status').classList.add('err');
+  } finally {
+    $('rank-go').disabled = false;
+  }
+}
+$('rank-go').addEventListener('click', doRank);
+$('rank-input').addEventListener('keydown', e => { if (e.key === 'Enter') doRank(); });
+$('r-again').addEventListener('click', doRank);
+$('r-toggle').addEventListener('click', () => $('r-raw').classList.toggle('hide'));
+$('r-copy').addEventListener('click', async () => {
+  const txt = `排名：${$('r-rank').textContent}\n文字 ID：${$('r-account').textContent}\n球球号：${$('r-qq').textContent}`;
+  try { await navigator.clipboard.writeText(txt); $('r-copy').textContent = '已复制'; }
+  catch { $('r-copy').textContent = '复制失败'; }
+  setTimeout(() => $('r-copy').textContent = '复制结果', 1600);
+});
+
+/* ---------- 批量 ---------- */
+$('bulk-go').addEventListener('click', async () => {
+  const lines = $('bulk-input').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) { $('bulk-status').textContent = '没有要查的内容'; return; }
+  $('bulk-go').disabled = true;
+  $('bulk-out').classList.remove('hide');
+  $('bulk-out').textContent = '';
+  const results = [];
+  for (let i = 0; i < lines.length; i++) {
+    const v = lines[i];
+    $('bulk-status').textContent = `查询中 ${i+1}/${lines.length}：${v}`;
+    try {
+      const r = await fetch('/api/rank/full?input=' + encodeURIComponent(v) + '&mode=forward', {cache:'no-store'});
+      const j = await r.json();
+      const rec = j.ok
+        ? {input: v, ok: true, rank: j.result.rank, account: j.result.account, qq: j.result.qqId}
+        : {input: v, ok: false, error: j.error};
+      results.push(rec);
+      $('bulk-out').textContent = JSON.stringify(results, null, 2);
+    } catch (e) {
+      results.push({input: v, ok: false, error: e.message});
+    }
+  }
+  $('bulk-status').textContent = `完成 ${results.length} 条。`;
+  $('bulk-go').disabled = false;
+});
+
+/* ================= 访问任务 ================= */
+let amode = 'number';
+document.querySelectorAll('input[name=amode]').forEach(el => {
+  el.addEventListener('change', () => { amode = el.value; });
+});
+
+function renderTasks(tasks) {
+  const box = $('a-tasks');
+  if (!tasks || !tasks.length) { box.innerHTML = '<p class="hint">暂无任务。</p>'; return; }
+  box.innerHTML = '';
+  tasks.slice(0, 8).forEach(t => {
+    const pct = t.total > 0 ? Math.round(t.done * 100 / t.total) : 0;
+    const el = document.createElement('div');
+    el.className = 'task';
+    el.innerHTML = `<div class="task-head"><b>${t.target || '—'}</b><span class="pill">${t.status || '—'}</span></div>
+      <div class="task-meta">${t.done}/${t.total} · 成功 ${t.ok} · 失败 ${t.fail} · 未执行 ${t.skip}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div>`;
+    box.appendChild(el);
+  });
+}
+
+async function refreshState(silent) {
+  try {
+    const r = await fetch('/api/access/state', {cache:'no-store'});
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    $('a-assigned').textContent = `${j.assigned} / ${j.quota}`;
+    $('a-count').textContent = j.count >= 0 ? j.count + ' 人' : '—';
+    $('a-available').textContent = j.available ? '可以提交' : '暂无可用账号';
+    renderTasks(j.tasks);
+    if (!silent) $('a-status').textContent = '状态已刷新。';
+    $('a-status').classList.remove('err');
+  } catch (e) {
+    if (!silent) { $('a-status').textContent = e.message; $('a-status').classList.add('err'); }
+  }
+}
+$('a-refresh').addEventListener('click', () => refreshState(false));
+
+$('a-presence').addEventListener('click', async () => {
+  try {
+    const r = await fetch('/api/access/presence', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{"active":"1"}'});
+    const j = await r.json();
+    $('a-status').textContent = `心跳 OK：队列 ${j.count} / 上限 ${j.limit}`;
+    $('a-status').classList.remove('err');
+    refreshState(true);
+  } catch (e) {
+    $('a-status').textContent = e.message;
+    $('a-status').classList.add('err');
+  }
+});
+
+$('a-submit').addEventListener('click', async () => {
+  const target = $('a-target').value.trim();
+  if (!target) { $('a-submit-status').textContent = '请输入目标账号'; $('a-submit-status').classList.add('err'); return; }
+  $('a-submit').disabled = true;
+  $('a-submit-status').textContent = '提交中…';
+  $('a-submit-status').classList.remove('err');
+  try {
+    const r = await fetch('/api/access/submit', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({mode: amode, target, strategy: $('a-strategy').value})
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.message || '提交失败');
+    $('a-submit-status').textContent = j.message + '，几秒后刷新查看进度。';
+    setTimeout(() => refreshState(true), 2500);
+  } catch (e) {
+    $('a-submit-status').textContent = e.message;
+    $('a-submit-status').classList.add('err');
+  } finally {
+    $('a-submit').disabled = false;
+  }
+});
+
+/* 首次进入访问页时自动拉一次状态 */
+let firstAccess = true;
+document.querySelector('#tab-access').addEventListener('click', () => {
+  if (firstAccess) { firstAccess = false; refreshState(true); }
+});
+</script>
+</body>
+</html>
