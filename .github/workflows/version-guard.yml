@@ -1,0 +1,50 @@
+name: version-guard
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 检查版本号
+        run: |
+          set -e
+          git fetch --no-tags origin main
+          get_code() { grep -oP 'managerVersionCode"\] = \K[0-9]+' "$1"; }
+          get_name() { grep -oP 'managerVersionName"\] = "\K[^"]+' "$1"; }
+
+          git show origin/main:build.gradle.kts > /tmp/base.kts
+          bcode=$(get_code /tmp/base.kts); bname=$(get_name /tmp/base.kts)
+          pcode=$(get_code build.gradle.kts); pname=$(get_name build.gradle.kts)
+          echo "main: $bname / $bcode"
+          echo "PR  : $pname / $pcode"
+
+          same=0
+          if [ "$pcode" = "$bcode" ] && [ "$pname" = "$bname" ]; then same=1; fi
+
+          if [ "$same" = "1" ]; then
+            echo "✅ 未改版本号（功能 PR 正常）"
+            exit 0
+          fi
+
+          fail=0
+          if [ "$pcode" != "$((bcode + 1))" ]; then
+            echo "❌ 版本码必须是 $((bcode + 1))，当前 $pcode（不许跳号、不许倒退、不许和别人撞号）"
+            fail=1
+          fi
+          if [ "$pname" = "$bname" ]; then
+            echo "❌ 版本名没改"
+            fail=1
+          fi
+          if git diff origin/main -- build.gradle.kts | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -v 'managerVersion'; then
+            echo "❌ 版本号 PR 里 build.gradle.kts 只能改版本行"
+            fail=1
+          fi
+          if [ "$fail" = "0" ]; then echo "✅ 版本 $pname / $pcode"; fi
+          exit "$fail"
