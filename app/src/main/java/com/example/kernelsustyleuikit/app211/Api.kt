@@ -390,6 +390,8 @@ object Api {
                     body = it.optString("body"),
                     createdAt = it.optString("created_at"),
                     read = it.optInt("read") == 1 || it.optBoolean("read"),
+                    kind = it.optString("kind").ifBlank { "text" },
+                    mediaUrl = it.optString("media_url"),
                 )
             }
         }
@@ -496,6 +498,8 @@ data class ServiceMessage(
     val body: String,
     val createdAt: String,
     val read: Boolean = false,
+    val kind: String = "text",
+    val mediaUrl: String = "",
 )
 
 data class ServiceChat(

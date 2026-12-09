@@ -3,14 +3,34 @@ package com.example.kernelsustyleuikit.app211
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,9 +40,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,25 +50,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,28 +79,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 /** 客服总未读，底栏图标上的红点用 */
 object ServiceUnread {
@@ -99,9 +117,7 @@ object ServiceChatState {
     var target by mutableStateOf<ServiceTarget?>(null)
 }
 
-private val AccentBlue = Color(0xFF1D9BF0)
 private val UnreadRed = Color(0xFFFF3B5C)
-private val BubbleIn = Color(0xFF2F3336)
 private val ChatInk = Color(0xFFE7E9EA)
 
 /**
@@ -642,15 +658,22 @@ private fun EmptyHint(text: String) {
 
 /* ---------------------------------------------------------------- 聊天 */
 
-/** 整屏聊天浮层：盖住状态栏和底栏 */
-@Composable
-fun ServiceChatOverlay(target: ServiceTarget, token: String, onClose: () -> Unit) {
-    BackHandler { onClose() }
-    when (target) {
-        is ServiceTarget.WithAgent -> UserChat(target.agent, token, onClose)
-        is ServiceTarget.WithThread -> AgentChat(target.thread, token, onClose)
-    }
-}
+/**
+ * 一个会话通道：用户 ↔ 客服两个方向只有接口和身份不同，
+ * 所以拉取 / 发送 / 撤回都收进这里，界面只写一份。
+ */
+private data class ChatChannel(
+    val key: Any,
+    val token: String,
+    val avatar: String,
+    val title: String,
+    val sub: String,
+    val mySender: String,
+    val fetch: suspend (after: Int) -> Pair<List<ServiceMessage>, Int>,
+    val sendText: suspend (String) -> Unit,
+    val sendImage: suspend (String) -> Unit,
+    val revoke: suspend (Int) -> Unit,
+)
 
 private fun List<ServiceMessage>.withReadUpto(mySender: String, upto: Int): List<ServiceMessage> {
     if (upto <= 0) return this
@@ -659,151 +682,266 @@ private fun List<ServiceMessage>.withReadUpto(mySender: String, upto: Int): List
     }
 }
 
+/** 整屏聊天浮层：右侧滑入 + 淡入；返回时反向滑出，动画走完再真正关闭。 */
+@Composable
+fun ServiceChatOverlay(target: ServiceTarget, token: String, onClose: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { open = true }
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = {
+        if (open) {
+            open = false
+            scope.launch {
+                delay(220)
+                onClose()
+            }
+        }
+    }
+    AnimatedContent(
+        targetState = open,
+        transitionSpec = {
+            if (targetState) {
+                (
+                    slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 3 } +
+                        fadeIn(tween(200))
+                    ).togetherWith(fadeOut(tween(80)))
+            } else {
+                fadeIn(tween(80)).togetherWith(
+                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeOut(tween(180)),
+                )
+            }
+        },
+        label = "serviceChat",
+    ) { shown ->
+        if (shown) {
+            BackHandler { close() }
+            when (target) {
+                is ServiceTarget.WithAgent -> UserChat(target.agent, token, close)
+                is ServiceTarget.WithThread -> AgentChat(target.thread, token, close)
+            }
+        }
+    }
+}
+
 @Composable
 private fun UserChat(agent: ServiceAgent, token: String, onBack: () -> Unit) {
-    var messages by remember(agent.id) { mutableStateOf<List<ServiceMessage>>(emptyList()) }
-    var draft by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(agent.id) {
-        runCatching { Api.serviceChat(token, agent.id, 0) }
-            .onSuccess {
-                messages = it.items.withReadUpto("user", it.readUpto)
-                ServiceUnread.markRead()
-            }
-            .onFailure { err = it.message }
-        while (true) {
-            delay(1200)
-            val after = messages.lastOrNull()?.id ?: 0
-            runCatching { Api.serviceChat(token, agent.id, after) }
-                .onSuccess {
-                    if (it.items.isNotEmpty()) {
-                        messages = (messages + it.items).withReadUpto("user", it.readUpto)
-                    } else {
-                        messages = messages.withReadUpto("user", it.readUpto)
-                    }
-                }
-        }
+    val channel = remember(agent.id, token) {
+        ChatChannel(
+            key = "agent-${agent.id}",
+            token = token,
+            avatar = agent.avatar,
+            title = agent.nick,
+            sub = if (agent.online) "在线" else "离线，留言也会看到",
+            mySender = "user",
+            fetch = { after ->
+                val r = Api.serviceChat(token, agent.id, after)
+                r.items to r.readUpto
+            },
+            sendText = { text -> Api.serviceSend(token, agent.id, text) },
+            sendImage = { url -> ChatNet.sendImage(token, agentId = agent.id, threadId = null, url = url) },
+            revoke = { id -> ChatNet.revoke(token, id) },
+        )
     }
-
-    fun send() {
-        val body = draft.trim()
-        if (body.isEmpty() || sending) return
-        sending = true
-        scope.launch {
-            runCatching { Api.serviceSend(token, agent.id, body) }
-                .onSuccess {
-                    draft = ""
-                    runCatching { Api.serviceChat(token, agent.id, messages.lastOrNull()?.id ?: 0) }
-                        .onSuccess { messages = (messages + it.items).withReadUpto("user", it.readUpto) }
-                }
-                .onFailure { err = it.message }
-            sending = false
-        }
-    }
-
-    ChatScaffold(
-        url = agent.avatar,
-        title = agent.nick,
-        sub = if (agent.online) "在线" else "离线，留言也会看到",
-        messages = messages,
-        mySender = "user",
-        draft = draft,
-        sending = sending,
-        err = err,
-        onDraft = { draft = it },
-        onBack = onBack,
-        onSend = { send() },
-    )
+    ChatScreen(channel, onBack)
 }
 
 @Composable
 private fun AgentChat(thread: ServiceThread, token: String, onBack: () -> Unit) {
-    var messages by remember(thread.threadId) { mutableStateOf<List<ServiceMessage>>(emptyList()) }
-    var draft by remember { mutableStateOf("") }
+    val channel = remember(thread.threadId, token) {
+        ChatChannel(
+            key = "thread-${thread.threadId}",
+            token = token,
+            avatar = thread.avatar,
+            title = thread.nick,
+            sub = "发消息给你",
+            mySender = "agent",
+            fetch = { after ->
+                val r = Api.serviceInboxMessages(token, thread.threadId, after)
+                r.items to r.readUpto
+            },
+            sendText = { text -> Api.serviceReply(token, thread.threadId, text) },
+            sendImage = { url -> ChatNet.sendImage(token, agentId = 0, threadId = thread.threadId, url = url) },
+            revoke = { id -> ChatNet.revoke(token, id) },
+        )
+    }
+    ChatScreen(channel, onBack)
+}
+
+@Composable
+private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
+    var messages by remember(ch.key) { mutableStateOf<List<ServiceMessage>>(emptyList()) }
+    var loaded by remember(ch.key) { mutableStateOf(false) }
+    var draft by remember(ch.key) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    var revoked by remember(ch.key) { mutableStateOf<Set<Int>>(emptySet()) }
+    var pending by remember(ch.key) { mutableStateOf<PickedImage?>(null) }
+    var uploadProgress by remember { mutableFloatStateOf(0f) }
+    var uploading by remember { mutableStateOf(false) }
+    var uploadFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
 
-    LaunchedEffect(thread.threadId) {
-        runCatching { Api.serviceInboxMessages(token, thread.threadId, 0) }
-            .onSuccess {
-                messages = it.items.withReadUpto("agent", it.readUpto)
-                ServiceUnread.markRead()
-            }
-            .onFailure { err = it.message }
-        while (true) {
-            delay(1200)
-            val after = messages.lastOrNull()?.id ?: 0
-            runCatching { Api.serviceInboxMessages(token, thread.threadId, after) }
-                .onSuccess {
-                    if (it.items.isNotEmpty()) {
-                        messages = (messages + it.items).withReadUpto("agent", it.readUpto)
-                    } else {
-                        messages = messages.withReadUpto("agent", it.readUpto)
-                    }
-                }
+    suspend fun pullNew() {
+        val after = messages.lastOrNull { it.id > 0 }?.id ?: 0
+        runCatching { ch.fetch(after) }.onSuccess { (items, upto) ->
+            if (items.isNotEmpty()) messages = (messages + items).withReadUpto(ch.mySender, upto)
+            else messages = messages.withReadUpto(ch.mySender, upto)
         }
     }
 
-    fun send() {
+    LaunchedEffect(ch.key) {
+        runCatching { ch.fetch(0) }
+            .onSuccess { (items, upto) ->
+                messages = items.withReadUpto(ch.mySender, upto)
+                ServiceUnread.markRead()
+            }
+            .onFailure { err = it.message }
+        loaded = true
+        while (true) {
+            delay(1200)
+            val after = messages.lastOrNull { it.id > 0 }?.id ?: 0
+            runCatching { ch.fetch(after) }.onSuccess { (items, upto) ->
+                if (items.isNotEmpty()) messages = (messages + items).withReadUpto(ch.mySender, upto)
+                else messages = messages.withReadUpto(ch.mySender, upto)
+            }
+        }
+    }
+
+    fun sendText() {
         val body = draft.trim()
         if (body.isEmpty() || sending) return
         sending = true
         scope.launch {
-            runCatching { Api.serviceReply(token, thread.threadId, body) }
+            runCatching { ch.sendText(body) }
                 .onSuccess {
                     draft = ""
-                    runCatching { Api.serviceInboxMessages(token, thread.threadId, messages.lastOrNull()?.id ?: 0) }
-                        .onSuccess { messages = (messages + it.items).withReadUpto("agent", it.readUpto) }
+                    err = null
+                    pullNew()
                 }
                 .onFailure { err = it.message }
             sending = false
         }
     }
 
+    fun uploadPending() {
+        val p = pending ?: return
+        if (uploading) return
+        uploading = true
+        uploadFailed = false
+        uploadProgress = 0f
+        scope.launch {
+            runCatching {
+                val url = ChatNet.upload(ch.token, p.bytes, p.fileName, p.mime) { f -> uploadProgress = f }
+                ch.sendImage(url)
+            }.onSuccess {
+                pending = null
+                err = null
+                pullNew()
+            }.onFailure {
+                uploadFailed = true
+                err = it.message
+                Toast.makeText(ctx, it.message ?: "图片发送失败", Toast.LENGTH_SHORT).show()
+            }
+            uploading = false
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { ChatNet.readImage(ctx, uri) }
+                .onSuccess {
+                    pending = it
+                    uploadPending()
+                }
+                .onFailure { err = it.message }
+        }
+    }
+
+    fun revoke(m: ServiceMessage) {
+        scope.launch {
+            runCatching { ch.revoke(m.id) }
+                .onSuccess { revoked = revoked + m.id }
+                .onFailure { err = it.message }
+        }
+    }
+
     ChatScaffold(
-        url = thread.avatar,
-        title = thread.nick,
-        sub = "发消息给你",
+        avatar = ch.avatar,
+        title = ch.title,
+        sub = ch.sub,
         messages = messages,
-        mySender = "agent",
+        mySender = ch.mySender,
+        loaded = loaded,
         draft = draft,
         sending = sending,
         err = err,
+        revoked = revoked,
+        pending = pending,
+        uploadProgress = uploadProgress,
+        uploading = uploading,
+        uploadFailed = uploadFailed,
         onDraft = { draft = it },
         onBack = onBack,
-        onSend = { send() },
+        onSend = { sendText() },
+        onPick = {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onRetryUpload = { uploadPending() },
+        onCancelUpload = {
+            if (!uploading) {
+                pending = null
+                uploadFailed = false
+            }
+        },
+        onRevoke = { revoke(it) },
     )
 }
 
 @Composable
 private fun ChatScaffold(
-    url: String,
+    avatar: String,
     title: String,
     sub: String,
     messages: List<ServiceMessage>,
     mySender: String,
+    loaded: Boolean,
     draft: String,
     sending: Boolean,
     err: String?,
+    revoked: Set<Int>,
+    pending: PickedImage?,
+    uploadProgress: Float,
+    uploading: Boolean,
+    uploadFailed: Boolean,
     onDraft: (String) -> Unit,
     onBack: () -> Unit,
     onSend: () -> Unit,
+    onPick: () -> Unit,
+    onRetryUpload: () -> Unit,
+    onCancelUpload: () -> Unit,
+    onRevoke: (ServiceMessage) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val ctx = LocalContext.current
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+        // 列表首项是加密提示，所以非空时最后一项下标 = messages.size
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size)
     }
+    var menuFor by remember { mutableStateOf<ServiceMessage?>(null) }
+    var viewerUrl by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = menuFor != null) { menuFor = null }
 
     val bgPath = RemoteAssets.chatBg
     val bgBmp = remember(bgPath) {
-        bgPath?.let { p ->
-            runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
-        }
+        bgPath?.let { p -> runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
     }
+    val bgAlpha by animateFloatAsState(if (entered) 1f else 0f, tween(320), label = "chatBg")
+    val accent = MaterialTheme.colorScheme.primary
 
     // 聊天背景单独一层给顶栏/输入栏玻璃采样
     val bd = rememberLayerBackdrop {
@@ -811,7 +949,12 @@ private fun ChatScaffold(
         drawContent()
     }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .layerBackdrop(bd)
+                .graphicsLayer { alpha = bgAlpha },
+        ) {
             if (bgBmp != null) {
                 Image(
                     bitmap = bgBmp.asImageBitmap(),
@@ -830,63 +973,107 @@ private fun ChatScaffold(
         }
 
         Column(Modifier.fillMaxSize().imePadding()) {
-            LiquidGlassBox(
-                backdrop = bd,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RectangleShape,
-                surfaceAlphaOverride = 0.08f,
-                sheen = false,
+            AnimatedVisibility(
+                visible = entered,
+                enter = fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 5 },
             ) {
-            // 壁纸再亮，白字也清楚
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable { onBack() }
-                        .padding(8.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                RemoteAvatar(url, title, 38.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, color = ChatInk, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(sub, color = ChatInk.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
-                }
-            }
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(
-                            "对话已加密，只对你们双方可见",
-                            color = Color.White.copy(alpha = 0.35f),
-                            fontSize = 10.5.sp,
+                // 顶栏
+                LiquidGlassBox(
+                    backdrop = bd,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RectangleShape,
+                    surfaceAlphaOverride = 0.08f,
+                    sheen = false,
+                ) {
+                    // 壁纸再亮，白字也清楚
+                    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.3f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable { onBack() }
+                                .padding(8.dp),
                         )
+                        Spacer(Modifier.width(6.dp))
+                        RemoteAvatar(avatar, title, 38.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                title,
+                                color = ChatInk,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(sub, color = ChatInk.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                 }
-                items(messages, key = { it.id }) { m ->
-                    Bubble(m, mine = m.sender == mySender, avatarUrl = url, nick = title)
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = entered,
+                    modifier = Modifier.fillMaxSize(),
+                    enter = fadeIn(tween(260, delayMillis = 40)) +
+                        slideInVertically(tween(260, delayMillis = 40)) { it / 10 },
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (messages.isNotEmpty()) {
+                            item(key = "hint") {
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "对话已加密，只对你们双方可见",
+                                        color = Color.White.copy(alpha = 0.35f),
+                                        fontSize = 10.5.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.Black.copy(alpha = 0.3f))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        items(messages, key = { it.id }) { m ->
+                            Bubble(
+                                m = m,
+                                mine = m.sender == mySender,
+                                avatarUrl = avatar,
+                                nick = title,
+                                revoked = m.id in revoked || m.kind == "revoked",
+                                onLongPress = { menuFor = m },
+                                onOpenImage = { viewerUrl = it },
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = loaded && messages.isEmpty(),
+                    modifier = Modifier.fillMaxSize(),
+                    enter = fadeIn(tween(420, delayMillis = 120)),
+                    exit = fadeOut(tween(160)),
+                ) {
+                    ChatEmptyState(
+                        title = "还没有消息",
+                        sub = if (mySender == "agent") "用户发来的消息会出现在这里"
+                        else "发条消息，客服看到就会回你",
+                    )
                 }
             }
 
@@ -899,67 +1086,144 @@ private fun ChatScaffold(
                 )
             }
 
-            LiquidGlassBox(
-                backdrop = bd,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RectangleShape,
-                surfaceAlphaOverride = 0.08f,
-                sheen = false,
+            AnimatedVisibility(
+                visible = entered,
+                enter = fadeIn(tween(260, delayMillis = 80)) +
+                    slideInVertically(tween(260, delayMillis = 80)) { it / 10 },
             ) {
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF16181C))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                // 输入栏
+                LiquidGlassBox(
+                    backdrop = bd,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RectangleShape,
+                    surfaceAlphaOverride = 0.08f,
+                    sheen = false,
                 ) {
-                    if (draft.isEmpty()) {
-                        Text("发消息…", color = ChatInk.copy(alpha = 0.4f), fontSize = 14.sp)
+                    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        val p = pending
+                        if (p != null) {
+                            PendingImageChip(
+                                picked = p,
+                                progress = uploadProgress,
+                                uploading = uploading,
+                                failed = uploadFailed,
+                                onRetry = onRetryUpload,
+                                onCancel = onCancelUpload,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .glassClickable(enabled = !uploading) { onPick() }
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Image,
+                                    contentDescription = "发送图片",
+                                    tint = Color.White.copy(alpha = if (uploading) 0.35f else 0.9f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                if (draft.isEmpty()) {
+                                    Text("发消息…", color = ChatInk.copy(alpha = 0.4f), fontSize = 14.sp)
+                                }
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = onDraft,
+                                    textStyle = TextStyle(color = ChatInk, fontSize = 14.sp),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            val active = draft.isNotBlank() && !sending
+                            Box(
+                                Modifier
+                                    .size(46.dp)
+                                    .glassClickable(enabled = active) { onSend() }
+                                    .clip(CircleShape)
+                                    .background(if (active) accent else Color.White.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Send,
+                                    contentDescription = "发送",
+                                    tint = if (active) Color.White else ChatInk.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = onDraft,
-                        textStyle = TextStyle(color = ChatInk, fontSize = 14.sp),
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .glassClickable(enabled = draft.isNotBlank() && !sending) { onSend() }
-                        .clip(CircleShape)
-                        .background(if (draft.isBlank() || sending) Color(0xFF2A2E33) else AccentBlue),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Send,
-                        contentDescription = "发送",
-                        tint = if (draft.isBlank() || sending) ChatInk.copy(alpha = 0.35f) else Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
             }
         }
+
+        menuFor?.let { m ->
+            ChatActionMenu(
+                mine = m.sender == mySender,
+                onCopy = {
+                    copyText(ctx, m.body.ifBlank { m.mediaUrl })
+                    menuFor = null
+                },
+                onRevoke = {
+                    menuFor = null
+                    onRevoke(m)
+                },
+                onDismiss = { menuFor = null },
+            )
+        }
+        viewerUrl?.let { ChatImageDialog(it) { viewerUrl = null } }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: ServiceMessage, mine: Boolean, avatarUrl: String, nick: String) {
+private fun Bubble(
+    m: ServiceMessage,
+    mine: Boolean,
+    avatarUrl: String,
+    nick: String,
+    revoked: Boolean,
+    onLongPress: () -> Unit,
+    onOpenImage: (String) -> Unit,
+) {
+    // 入场：淡入 + 上移 12dp + 从 0.96 弹到 1；弹簧过冲就是「弹一下」
+    val enter = remember(m.id) { Animatable(0f) }
+    LaunchedEffect(m.id) {
+        enter.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 440f))
+    }
     val time = m.createdAt.takeIf { it.length >= 16 }?.substring(11, 16)
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val v = enter.value
+                alpha = (v * 1.8f).coerceIn(0f, 1f)
+                translationY = (1f - v) * 12.dp.toPx()
+                val s = 0.96f + 0.04f * v
+                scaleX = s
+                scaleY = s
+            },
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top,
     ) {
@@ -968,42 +1232,105 @@ private fun Bubble(m: ServiceMessage, mine: Boolean, avatarUrl: String, nick: St
             Spacer(Modifier.width(8.dp))
         }
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-            Box(
-                Modifier
-                    .widthIn(max = 268.dp)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = if (mine) 18.dp else 4.dp,
-                            bottomEnd = if (mine) 4.dp else 18.dp,
+            AnimatedContent(
+                targetState = revoked,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(200)) },
+                label = "revoked",
+            ) { gone ->
+                if (gone) {
+                    BubbleShell(mine = false) {
+                        Text(
+                            if (mine) "你撤回了一条消息" else "对方撤回了一条消息",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 13.sp,
                         )
+                    }
+                } else {
+                    val image = m.kind == "image" && m.mediaUrl.isNotBlank()
+                    val press = Modifier.combinedClickable(
+                        onClick = { if (image) onOpenImage(m.mediaUrl) },
+                        onLongClick = onLongPress,
                     )
-                    .background(if (mine) AccentBlue else BubbleIn)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Text(m.body, color = if (mine) Color.White else ChatInk, fontSize = 14.sp, lineHeight = 20.sp)
-            }
-            Row(
-                Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (time != null) {
-                    Text(time, color = Color.White.copy(alpha = 0.35f), fontSize = 9.5.sp)
+                    if (image) {
+                        BubbleShell(mine = mine, modifier = press, padH = 4.dp, padV = 4.dp) {
+                            ChatThumb(m.mediaUrl)
+                        }
+                    } else {
+                        BubbleShell(mine = mine, modifier = press) {
+                            Text(m.body, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
                 }
-                if (mine) {
-                    if (time != null) Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (m.read) "已读" else "未读",
-                        color = if (m.read) Color.White.copy(alpha = 0.32f) else Color(0xFFFFB25E),
-                        fontSize = 9.5.sp,
-                        fontWeight = if (m.read) FontWeight.Normal else FontWeight.SemiBold,
-                    )
+            }
+            if (!revoked) {
+                Row(
+                    Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (time != null) {
+                        Text(time, color = Color.White.copy(alpha = 0.35f), fontSize = 9.5.sp)
+                    }
+                    if (mine) {
+                        if (time != null) Spacer(Modifier.width(5.dp))
+                        Text(
+                            if (m.read) "已读" else "未读",
+                            color = if (m.read) Color.White.copy(alpha = 0.32f) else Color(0xFFFFB25E),
+                            fontSize = 9.5.sp,
+                            fontWeight = if (m.read) FontWeight.Normal else FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun BubbleShell(
+    mine: Boolean,
+    modifier: Modifier = Modifier,
+    padH: Dp = 14.dp,
+    padV: Dp = 10.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (mine) 18.dp else 5.dp,
+        bottomEnd = if (mine) 5.dp else 18.dp,
+    )
+    LiquidGlassBox(
+        backdrop = null,
+        modifier = modifier.widthIn(max = 268.dp),
+        style = LiquidGlassStyle.Capsule,
+        shape = shape,
+        surfaceAlphaOverride = 0.10f,
+    ) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    if (mine) {
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.62f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.46f),
+                            ),
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.36f),
+                                Color.Black.copy(alpha = 0.28f),
+                            ),
+                        )
+                    },
+                ),
+        )
+        Box(Modifier.padding(horizontal = padH, vertical = padV), content = content)
+    }
+}
+
 
 /* ---------------------------------------------------------------- 头像 */
 
