@@ -163,6 +163,7 @@ fun ScratchOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
+                        .glassEnter(rememberGlassEnter(0))
                         .shadow(26.dp, RoundedCornerShape(30.dp), clip = false)
                         .clip(RoundedCornerShape(30.dp))
                         .background(
@@ -654,6 +655,7 @@ private fun ScratchDetails(info: LotteryInfo?) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
+            .glassEnter(rememberGlassEnter(2), rise = 14.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color.White.copy(alpha = 0.82f))
             .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
@@ -708,9 +710,9 @@ private fun ScratchDock(
                 Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .glassClickable(enabled = !loading && !waiting) { onClick() }
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
-                    .clickable(enabled = !loading && !waiting) { onClick() },
+                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB))),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.width(20.dp))

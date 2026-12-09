@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -69,6 +71,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
@@ -171,25 +175,28 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
             )
 
             if (session == null) {
-                LoginHintCard(onNeedLogin = onNeedLogin)
+                LoginHintCard(backdrop = backdrop, onNeedLogin = onNeedLogin)
             }
 
+            val wide = rememberWideScreen()
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (wide) 56.dp else 0.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             ) {
                 if (meAgent) {
                     item { if (inbox.isEmpty()) EmptyHint("还没有用户找你，先等着吧") }
-                    items(inbox, key = { it.threadId }) { t ->
-                        ThreadRow(t) { ServiceChatState.target = ServiceTarget.WithThread(t) }
+                    itemsIndexed(inbox, key = { _, t -> t.threadId }) { i, t ->
+                        ThreadRow(t, i, backdrop) { ServiceChatState.target = ServiceTarget.WithThread(t) }
                     }
                 } else {
                     item {
                         if (loading) EmptyHint("正在加载客服…")
                         else if (agents.isEmpty()) EmptyHint("客服都休息了，晚点再来")
                     }
-                    items(agents, key = { it.id }) { a ->
-                        AgentRow(a) {
+                    itemsIndexed(agents, key = { _, a -> a.id }) { i, a ->
+                        AgentRow(a, i, backdrop) {
                             if (session == null) onNeedLogin()
                             else ServiceChatState.target = ServiceTarget.WithAgent(a)
                         }
@@ -446,130 +453,166 @@ private fun PageHead(title: String, sub: String, trailing: @Composable (() -> Un
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 12.5.sp)
+            Text(
+                sub,
+                color = Color.White.copy(alpha = 0.55f),
+                fontSize = 12.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         trailing?.invoke()
     }
 }
 
 @Composable
-private fun LoginHintCard(onNeedLogin: () -> Unit) {
-    Row(
-        Modifier
+private fun LoginHintCard(backdrop: Backdrop, onNeedLogin: () -> Unit) {
+    LiquidGlassCard(
+        backdrop = backdrop,
+        modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(Color(0x33FF6B9A), Color(0x1A2E6BFF))))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-            .clickable { onNeedLogin() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .fillMaxWidth(),
+        radius = 18.dp,
+        onClick = onNeedLogin,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("还没登录", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "登录后才能私信客服",
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 3.dp),
-            )
-        }
-        Text(
-            "去登录",
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White.copy(alpha = 0.16f))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+        // 保留原来的粉蓝提示色，但压在玻璃里
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Brush.linearGradient(listOf(Color(0x33FF6B9A), Color(0x1A2E6BFF)))),
         )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("还没登录", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "登录后才能私信客服",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+            Text(
+                "去登录",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
     }
 }
 
 @Composable
-private fun AgentRow(a: ServiceAgent, onClick: () -> Unit) {
+private fun AgentRow(a: ServiceAgent, index: Int, backdrop: Backdrop, onClick: () -> Unit) {
     val unread = a.unread > 0
-    Row(
-        Modifier
+    LiquidGlassCard(
+        backdrop = backdrop,
+        index = index,
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (unread) Color(0x14FF3B5C) else Color.White.copy(alpha = 0.06f))
-            .border(1.dp, if (unread) Color(0x55FF3B5C) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 5.dp),
+        radius = 18.dp,
+        surfaceAlphaOverride = if (unread) 0.16f else null,
+        blur = false,
+        onClick = onClick,
     ) {
-        Box {
-            RemoteAvatar(a.avatar, a.nick, 52.dp)
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(if (a.online) Color(0xFF35D07F) else Color(0xFF7A8399))
-                    .border(2.dp, Color(0xFF0B1220), CircleShape),
-            )
+        if (unread) Box(Modifier.matchParentSize().background(Color(0x14FF3B5C)))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                RemoteAvatar(a.avatar, a.nick, 52.dp)
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(if (a.online) Color(0xFF35D07F) else Color(0xFF7A8399))
+                        .border(2.dp, Color(0xFF0B1220), CircleShape),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    a.nick,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val preview = a.lastMessage.trim()
+                Text(
+                    if (preview.isNotEmpty()) preview
+                    else if (a.online) "在线 · 点这里私信 ta" else "离线 · 可以先留言",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (unread) UnreadBadge(a.unread) else Text("私信 ›", color = Color(0xFF7CD2FF), fontSize = 12.sp)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                a.nick,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-            )
-            val preview = a.lastMessage.trim()
-            Text(
-                if (preview.isNotEmpty()) preview
-                else if (a.online) "在线 · 点这里私信 ta" else "离线 · 可以先留言",
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        if (unread) UnreadBadge(a.unread) else Text("私信 ›", color = Color(0xFF7CD2FF), fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun ThreadRow(t: ServiceThread, onClick: () -> Unit) {
+private fun ThreadRow(t: ServiceThread, index: Int, backdrop: Backdrop, onClick: () -> Unit) {
     val unread = t.unread > 0
-    Row(
-        Modifier
+    LiquidGlassCard(
+        backdrop = backdrop,
+        index = index,
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (unread) Color(0x14FF3B5C) else Color.White.copy(alpha = 0.06f))
-            .border(1.dp, if (unread) Color(0x55FF3B5C) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 5.dp),
+        radius = 18.dp,
+        surfaceAlphaOverride = if (unread) 0.16f else null,
+        blur = false,
+        onClick = onClick,
     ) {
-        RemoteAvatar(t.avatar, t.nick, 48.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                t.nick,
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-            )
-            Text(
-                t.lastMessage.ifBlank { "（暂无消息）" },
-                color = if (unread) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.5f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp),
-            )
+        if (unread) Box(Modifier.matchParentSize().background(Color(0x14FF3B5C)))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RemoteAvatar(t.avatar, t.nick, 48.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    t.nick,
+                    color = Color.White,
+                    fontSize = 14.5.sp,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    t.lastMessage.ifBlank { "（暂无消息）" },
+                    color = if (unread) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.5f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+            if (unread) UnreadBadge(t.unread)
         }
-        if (unread) UnreadBadge(t.unread)
     }
 }
 
@@ -762,28 +805,43 @@ private fun ChatScaffold(
         }
     }
 
+    // 聊天背景单独一层给顶栏/输入栏玻璃采样
+    val bd = rememberLayerBackdrop {
+        drawRect(Color(0xFF0A0D11))
+        drawContent()
+    }
     Box(Modifier.fillMaxSize()) {
-        if (bgBmp != null) {
-            Image(
-                bitmap = bgBmp.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
-        } else {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color(0xFF101418), Color(0xFF05070A)))),
-            )
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            if (bgBmp != null) {
+                Image(
+                    bitmap = bgBmp.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color(0xFF101418), Color(0xFF05070A)))),
+                )
+            }
         }
 
         Column(Modifier.fillMaxSize().imePadding()) {
+            LiquidGlassBox(
+                backdrop = bd,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
+                surfaceAlphaOverride = 0.08f,
+                sheen = false,
+            ) {
+            // 壁纸再亮，白字也清楚
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.25f))
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -802,9 +860,10 @@ private fun ChatScaffold(
                 RemoteAvatar(url, title, 38.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, color = ChatInk, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                    Text(sub, color = ChatInk.copy(alpha = 0.5f), fontSize = 11.sp)
+                    Text(title, color = ChatInk, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, color = ChatInk.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
                 }
+            }
             }
 
             LazyColumn(
@@ -840,10 +899,17 @@ private fun ChatScaffold(
                 )
             }
 
+            LiquidGlassBox(
+                backdrop = bd,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
+                surfaceAlphaOverride = 0.08f,
+                sheen = false,
+            ) {
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.3f))
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.Bottom,
@@ -871,9 +937,9 @@ private fun ChatScaffold(
                 Box(
                     Modifier
                         .size(46.dp)
+                        .glassClickable(enabled = draft.isNotBlank() && !sending) { onSend() }
                         .clip(CircleShape)
-                        .background(if (draft.isBlank() || sending) Color(0xFF2A2E33) else AccentBlue)
-                        .clickable(enabled = draft.isNotBlank() && !sending) { onSend() },
+                        .background(if (draft.isBlank() || sending) Color(0xFF2A2E33) else AccentBlue),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -883,6 +949,7 @@ private fun ChatScaffold(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+            }
             }
         }
     }

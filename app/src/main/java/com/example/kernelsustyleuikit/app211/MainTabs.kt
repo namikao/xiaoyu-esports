@@ -1,6 +1,7 @@
 package com.example.kernelsustyleuikit.app211
 
 import android.content.Intent
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.ui.draw.alpha
@@ -14,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.LinearProgressIndicator
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -29,6 +31,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -92,6 +97,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
@@ -144,6 +150,10 @@ import androidx.compose.ui.unit.sp
 import com.example.kernelsustyleuikit.BuildConfig
 
 private const val SHOP_URL = "https://xynb.club/"
+
+/** UI 偏好：只放本地显示设置，和账号无关。 */
+private const val UI_PREFS = "xiaoyu_ui"
+private const val KEY_TAB_ANIM = "tab_anim" // "slide" | "fade"
 
 /** 购卡站自带浅色背景图；WebView 跟随系统深色时会切成深色壳，这里强制回浅色主题。 */
 private const val SHOP_LIGHT_JS = """
@@ -204,6 +214,10 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
     val scope = rememberCoroutineScope()
     val appCtx = LocalContext.current
 
+    // 选项卡切换动画：偏好存本地，切换后立即生效
+    val uiPrefs = remember { appCtx.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE) }
+    var tabAnim by remember { mutableStateOf(uiPrefs.getString(KEY_TAB_ANIM, "slide") ?: "slide") }
+
     LaunchedEffect(Unit) {
         update = runCatching { AppUpdate.check(appCtx) }.getOrNull()
     }
@@ -258,7 +272,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
       }
       Box(Modifier.fillMaxSize()) {
         // 购卡页铺满整屏（顶到状态栏、底到菜单下方），其它 tab 的内容画在它上面
-        ShopTab(visible = tab == Tab.Shop)
+        ShopTab(visible = tab == Tab.Shop, onExitShop = { selectTab(Tab.Home) })
         if (tab != Tab.Shop) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             AnimatedVisibility(
@@ -269,20 +283,51 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                 GuestBanner(backdrop = bgBackdrop, onLogin = onLoginRequest)
             }
             Box(Modifier.weight(1f).padding(bottom = 86.dp)) {
-                when (tab) {
-                    Tab.Home -> HomeTab(
-                        backdrop = bgBackdrop,
-                        session = session,
-                        announce = announce,
-                        onOpenAnnounce = { announceOpen = true },
-                    )
-                    Tab.Start -> StartTab(backdrop = bgBackdrop)
-                    Tab.Shop -> Unit
-                    Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest, backdrop = bgBackdrop)
-                    Tab.Settings -> {
-                        val s = session
-                        if (s == null) GuestSettings(backdrop = bgBackdrop, onLogin = onLoginRequest)
-                        else SettingsTab(backdrop = bgBackdrop, session = s, onLogout = onLogout)
+                val animMode = tabAnim
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        if (animMode == "fade") {
+                            (fadeIn(tween(200)) + scaleIn(initialScale = 0.98f, animationSpec = tween(200)))
+                                .togetherWith(fadeOut(tween(150)))
+                        } else {
+                            // 序号大的 tab 从右侧进，序号小的从左侧进
+                            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                            (
+                                slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it * dir } +
+                                    fadeIn(tween(200))
+                                ).togetherWith(
+                                slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it * dir },
+                            )
+                        }
+                    },
+                    label = "tabContent",
+                ) { t ->
+                    when (t) {
+                        Tab.Home -> HomeTab(
+                            backdrop = bgBackdrop,
+                            session = session,
+                            announce = announce,
+                            onOpenAnnounce = { announceOpen = true },
+                        )
+                        Tab.Start -> StartTab(backdrop = bgBackdrop)
+                        Tab.Shop -> Unit
+                        Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest, backdrop = bgBackdrop)
+                        Tab.Settings -> {
+                            val s = session
+                            if (s == null) GuestSettings(backdrop = bgBackdrop, onLogin = onLoginRequest)
+                            else SettingsTab(
+                                backdrop = bgBackdrop,
+                                session = s,
+                                onLogout = onLogout,
+                                tabAnim = tabAnim,
+                                onTabAnimChange = { v ->
+                                    tabAnim = v
+                                    uiPrefs.edit().putString(KEY_TAB_ANIM, v).apply()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -550,7 +595,7 @@ private tailrec fun android.content.Context.activityOrNull(): android.app.Activi
 }
 
 @Composable
-private fun ShopTab(visible: Boolean) {
+private fun ShopTab(visible: Boolean, onExitShop: () -> Unit) {
     val ctx = LocalContext.current
     // 购卡是浅色网页，铺满后状态栏图标要换成深色，否则白底白图标看不见
     ShopStatusBarIcons(visible)
@@ -601,7 +646,10 @@ private fun ShopTab(visible: Boolean) {
             loadUrl(SHOP_URL)
         }
     }
-    BackHandler(enabled = visible && web.canGoBack()) { web.goBack() }
+    // 始终拦截：canGoBack 不算状态，按下时现查（组合期求值会读到旧值，导致返回直接退到桌面）
+    BackHandler(enabled = visible) {
+        if (web.canGoBack()) web.goBack() else onExitShop()
+    }
     LaunchedEffect(visible) {
         if (visible) web.onResume() else web.onPause()
     }
@@ -660,7 +708,13 @@ private fun handleShopUrl(view: WebView, url: String): Boolean {
 }
 
 @Composable
-private fun SettingsTab(backdrop: Backdrop, session: SessionData, onLogout: () -> Unit) {
+private fun SettingsTab(
+    backdrop: Backdrop,
+    session: SessionData,
+    onLogout: () -> Unit,
+    tabAnim: String,
+    onTabAnimChange: (String) -> Unit,
+) {
     var online by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { online = Api.health() }
     val nick = session.nick.ifBlank { session.email.substringBefore("@") }
@@ -700,6 +754,35 @@ private fun SettingsTab(backdrop: Backdrop, session: SessionData, onLogout: () -
             ),
         )
         WallpaperPersonalizationSection(backdrop = backdrop)
+        GlassSettingsGroup(
+            backdrop = backdrop,
+            title = "外观设置",
+            content = listOf(
+                {
+                    SegmentedListItem(
+                        colors = colors,
+                        onClick = { onTabAnimChange(if (tabAnim == "slide") "fade" else "slide") },
+                        headlineContent = {
+                            Text("选项卡切换动画", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        },
+                        supportingContent = {
+                            Text("点击切换：滑动 / 淡入", color = Color.White.copy(alpha = 0.55f))
+                        },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Palette, null, tint = Color.White.copy(alpha = 0.85f))
+                        },
+                        trailingContent = {
+                            Text(
+                                if (tabAnim == "slide") "滑动" else "淡入",
+                                color = AnnounceAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        },
+                    )
+                },
+            ),
+        )
         GlassSettingsGroup(
             backdrop = backdrop,
             title = "关于",
