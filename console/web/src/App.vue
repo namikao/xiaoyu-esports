@@ -54,6 +54,7 @@ const menus = [
   { path: '/media', label: '素材库' },
   { path: '/announcements', label: '官方公告' },
   { path: '/service', label: '客服' },
+  { path: '/users', label: '用户管理' },
   { path: '/lottery', label: '抽奖' },
   { path: '/lottery-logs', label: '抽奖记录' },
   { path: '/version', label: '版本更新' },

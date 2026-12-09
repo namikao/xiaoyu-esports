@@ -26,7 +26,13 @@
         <div class="card-title">{{ current.user_nick }} → {{ current.agent_nick }}</div>
         <div class="msgs" ref="msgsEl">
           <div v-for="m in messages" :key="m.id" class="msg" :class="m.sender === 'agent' ? 'admin' : 'user'">
-            <div class="bubble">{{ m.body }}</div>
+            <div class="bubble" :class="[m.kind === 'image' ? 'media' : '', m.kind === 'revoked' ? 'revoked' : '']">
+              <span v-if="m.kind === 'revoked'">该消息已撤回</span>
+              <a v-else-if="m.kind === 'image'" :href="m.media_url" target="_blank" rel="noreferrer">
+                <img :src="m.media_url" class="thumb" alt="图片消息" loading="lazy" />
+              </a>
+              <template v-else>{{ m.body }}</template>
+            </div>
             <div class="msg-time">{{ m.created_at }}</div>
           </div>
           <a-empty v-if="!messages.length" description="暂无消息" />
@@ -199,6 +205,23 @@ onUnmounted(() => clearInterval(timer))
 }
 .msg.admin .bubble {
   background: linear-gradient(135deg, rgba(46, 107, 255, 0.55), rgba(47, 216, 255, 0.35));
+}
+.bubble.media {
+  padding: 0;
+  background: transparent;
+}
+.bubble .thumb {
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 10px;
+  display: block;
+}
+.bubble.revoked {
+  color: var(--xy-sub);
+  font-style: italic;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(120, 170, 255, 0.2);
 }
 .msg-time {
   font-size: 10.5px;
