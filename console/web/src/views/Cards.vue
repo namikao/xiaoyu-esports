@@ -39,13 +39,31 @@
           @clear="search"
         />
         <a-button :loading="loading" @click="search">筛选</a-button>
+        <a-button :loading="exporting" @click="exportCards">导出</a-button>
+        <a-popconfirm
+          :content="project ? `清空「${project}」已使用的卡密？不可恢复` : '清空全部已使用的卡密？不可恢复'"
+          @ok="clearUsed"
+        >
+          <a-button status="danger">清空已用</a-button>
+        </a-popconfirm>
+      </div>
+
+      <div v-if="selectedKeys.length" class="sel-bar" :class="{ 'sel-bar-fixed': isMobile }">
+        <span class="xy-sub">已选 {{ selectedKeys.length }} 条</span>
+        <a-popconfirm content="已使用的会跳过，确定删除选中的卡密？" @ok="removeSelected">
+          <a-button size="small" status="danger">删除选中（{{ selectedKeys.length }}）</a-button>
+        </a-popconfirm>
+        <a-button size="small" @click="openMove">改项目</a-button>
+        <a-button size="small" type="text" @click="clearSelection">取消选择</a-button>
       </div>
 
       <a-table
         v-if="!isMobile"
+        v-model:selected-keys="selectedKeys"
         :data="rows"
         :loading="loading"
         :pagination="false"
+        :row-selection="rowSelection"
         row-key="id"
         size="small"
         :scroll="{ x: 'max-content' }"
@@ -111,6 +129,10 @@
               <a-tag size="small" :color="record.used_by ? 'gray' : 'green'">
                 {{ record.used_by ? '已使用' : '未使用' }}
               </a-tag>
+              <a-checkbox
+                :model-value="selectedKeys.includes(record.id)"
+                @change="(checked) => toggleSelect(record.id, checked)"
+              />
             </div>
             <div class="c-meta">
               <a-tag v-if="record.project" size="small" color="arcoblue">{{ record.project }}</a-tag>
@@ -220,6 +242,31 @@
         <p class="xy-sub">内容 {{ edit.code_masked }}（卡密内容不可修改）</p>
       </a-form>
     </a-modal>
+
+    <a-modal
+      v-model:visible="move.open"
+      :title="`改项目（${selectedKeys.length} 条）`"
+      :fullscreen="isMobile"
+      :ok-loading="move.loading"
+      ok-text="确定"
+      @ok="saveMove"
+    >
+      <a-form :model="move" layout="vertical">
+        <p class="xy-sub" style="margin-bottom: 10px">选中的卡密统一改成下面的项目，留空表示不分类。</p>
+        <a-form-item label="项目 / 分类">
+          <a-select
+            v-model="move.project"
+            v-model:input-value="move.projectInput"
+            allow-create
+            allow-clear
+            :allow-search="{ retainInputValue: true }"
+            placeholder="例如 破晓，也可以直接输入新项目"
+          >
+            <a-option v-for="p in projects" :key="p" :value="p">{{ p }}</a-option>
+          </a-select>
+        </a-form-item>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
@@ -244,8 +291,14 @@ const project = ref('')
 const status = ref('all')
 const q = ref('')
 
+// 只选中当前页的行；load() 会把翻页/筛选后不存在的 id 剔掉。
+const selectedKeys = ref([])
+const rowSelection = { type: 'checkbox', showCheckedAll: true }
+const exporting = ref(false)
+
 const create = reactive({ open: false, name: '', project: '', projectInput: '', note: '', lines: '' })
 const edit = reactive({ open: false, id: 0, name: '', project: '', projectInput: '', note: '', code_masked: '' })
+const move = reactive({ open: false, project: '', projectInput: '', loading: false })
 
 async function loadProjects() {
   try {
@@ -267,6 +320,8 @@ async function load() {
     const r = await api('/api/admin/lottery/cards?' + params.toString())
     rows.value = r.items || []
     total.value = r.total || 0
+    const ids = new Set(rows.value.map((x) => x.id))
+    selectedKeys.value = selectedKeys.value.filter((id) => ids.has(id))
   } catch (e) {
     Message.error(e.message)
   } finally {
@@ -363,6 +418,115 @@ async function remove(record) {
   }
 }
 
+function clearSelection() {
+  selectedKeys.value = []
+}
+
+function toggleSelect(id, checked) {
+  if (checked) {
+    if (!selectedKeys.value.includes(id)) selectedKeys.value = [...selectedKeys.value, id]
+  } else {
+    selectedKeys.value = selectedKeys.value.filter((k) => k !== id)
+  }
+}
+
+async function removeSelected() {
+  const ids = [...selectedKeys.value]
+  if (!ids.length) return
+  const wholePage = rows.value.length === ids.length
+  try {
+    const r = await api('/api/admin/lottery/cards/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    })
+    let msg = `已删除 ${r.deleted} 条`
+    if (r.skipped) msg += `，跳过 ${r.skipped} 条（已使用）`
+    Message.success(msg)
+    clearSelection()
+    if (wholePage && page.value > 1) page.value -= 1
+    load()
+  } catch (e) {
+    Message.error(e.message)
+  }
+}
+
+function openMove() {
+  Object.assign(move, { open: true, project: '', projectInput: '', loading: false })
+}
+
+async function saveMove() {
+  const proj = (move.projectInput || move.project || '').trim()
+  move.loading = true
+  try {
+    const r = await api('/api/admin/lottery/cards/batch-move', {
+      method: 'POST',
+      body: JSON.stringify({ ids: selectedKeys.value, project: proj }),
+    })
+    Message.success(`已把 ${r.moved} 条卡密改到「${proj || '未分类'}」`)
+    move.open = false
+    clearSelection()
+    loadProjects()
+    load()
+  } catch (e) {
+    Message.error(e.message)
+  } finally {
+    move.loading = false
+  }
+}
+
+async function clearUsed() {
+  try {
+    const r = await api('/api/admin/lottery/cards/clear-used', {
+      method: 'POST',
+      body: JSON.stringify({ project: project.value || '' }),
+    })
+    Message.success(`已清空 ${r.deleted} 条已使用的卡密`)
+    clearSelection()
+    loadProjects()
+    load()
+  } catch (e) {
+    Message.error(e.message)
+  }
+}
+
+async function exportCards() {
+  const params = new URLSearchParams()
+  if (project.value) params.set('project', project.value)
+  if (status.value && status.value !== 'all') params.set('status', status.value)
+  const kw = q.value.trim()
+  if (kw) params.set('q', kw)
+  exporting.value = true
+  try {
+    // 不走 api()：它是按 JSON 解析的，纯文本导出会落到 {raw} 分支且可能被误判。
+    const res = await fetch('/api/admin/lottery/cards/export?' + params.toString(), {
+      credentials: 'same-origin',
+    })
+    if (!res.ok) throw new Error(res.status === 401 ? '未登录' : '导出失败')
+    const text = await res.text()
+    if (!text.trim()) return Message.warning('当前筛选没有可导出的卡密')
+    const d = new Date()
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    downloadText(`cards-${day}.txt`, text)
+    Message.success(`已导出 ${text.trim().split('\n').length} 条`)
+  } catch (e) {
+    Message.error(e.message)
+  } finally {
+    exporting.value = false
+  }
+}
+
+function downloadText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  // 立即 revoke 会让部分浏览器取消下载。
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 onMounted(() => {
   mq.addEventListener('change', onMq)
   loadProjects()
@@ -399,6 +563,31 @@ onUnmounted(() => mq.removeEventListener('change', onMq))
 }
 .f-q {
   width: 220px;
+}
+.sel-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--xy-border);
+  background: rgba(46, 107, 255, 0.1);
+}
+.sel-bar-fixed {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  z-index: 20;
+  background: var(--xy-card);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.sel-bar-fixed :deep(.arco-btn) {
+  flex: 1;
 }
 .code {
   font-family: var(--xy-mono, ui-monospace, monospace);

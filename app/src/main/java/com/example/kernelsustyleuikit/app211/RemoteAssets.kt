@@ -37,10 +37,6 @@ object RemoteAssets {
         private set
     var bgTablet by mutableStateOf<String?>(null)
         private set
-    var chatBg by mutableStateOf<String?>(null)
-        private set
-    var wheelBg by mutableStateOf<String?>(null)
-        private set
     var scratchBg by mutableStateOf<String?>(null)
         private set
     var boxBg by mutableStateOf<String?>(null)
@@ -66,8 +62,6 @@ object RemoteAssets {
         bootLogo = fileOf(ctx, "logo", ver).takeIf { ver >= 0 && it.isFile }?.path
         bgPortrait = fileOf(ctx, "portrait", ver).takeIf { ver >= 0 && it.isFile }?.path
         bgTablet = fileOf(ctx, "tablet", ver).takeIf { ver >= 0 && it.isFile }?.path
-        chatBg = fileOf(ctx, "chat", ver).takeIf { ver >= 0 && it.isFile }?.path
-        wheelBg = fileOf(ctx, "wheelbg", ver).takeIf { ver >= 0 && it.isFile }?.path
         scratchBg = fileOf(ctx, "scratchbg", ver).takeIf { ver >= 0 && it.isFile }?.path
         boxBg = fileOf(ctx, "boxbg", ver).takeIf { ver >= 0 && it.isFile }?.path
         boxTheme = p.getString("box_theme", "glass") ?: "glass"
@@ -80,7 +74,6 @@ object RemoteAssets {
         val newVer = json.optInt("ver", 0)
         val boot = json.optJSONObject("boot") ?: JSONObject()
         val bg = json.optJSONObject("bg") ?: JSONObject()
-        val chat = json.optJSONObject("chat") ?: JSONObject()
         val game = json.optJSONObject("game") ?: JSONObject()
         val fit = boot.optString("logo_fit", "contain").ifBlank { "contain" }
         val duration = boot.optInt("duration_ms", 2600).coerceIn(600, 15000)
@@ -89,8 +82,6 @@ object RemoteAssets {
         val logoUrl = boot.optString("logo_url")
         val portraitUrl = bg.optString("portrait_url")
         val tabletUrl = bg.optString("tablet_url")
-        val chatUrl = chat.optString("bg_url")
-        val wheelUrl = game.optString("wheel_bg_url")
         val scratchUrl = game.optString("scratch_bg_url")
         val boxUrl = game.optString("box_bg_url")
         val theme = game.optString("box_theme", "glass").ifBlank { "glass" }
@@ -99,8 +90,6 @@ object RemoteAssets {
             (logoUrl.isBlank() || bootLogo != null) &&
             (portraitUrl.isBlank() || bgPortrait != null) &&
             (tabletUrl.isBlank() || bgTablet != null) &&
-            (chatUrl.isBlank() || chatBg != null) &&
-            (wheelUrl.isBlank() || wheelBg != null) &&
             (scratchUrl.isBlank() || scratchBg != null) &&
             (boxUrl.isBlank() || boxBg != null)
 
@@ -116,8 +105,6 @@ object RemoteAssets {
         val logo = download(ctx, logoUrl, "logo", newVer)
         val portrait = download(ctx, portraitUrl, "portrait", newVer)
         val tablet = download(ctx, tabletUrl, "tablet", newVer)
-        val chatFile = download(ctx, chatUrl, "chat", newVer)
-        val wheelFile = download(ctx, wheelUrl, "wheelbg", newVer)
         val scratchFile = download(ctx, scratchUrl, "scratchbg", newVer)
         val boxFile = download(ctx, boxUrl, "boxbg", newVer)
         // 清掉旧版本留下的图片
@@ -129,8 +116,6 @@ object RemoteAssets {
         bootLogo = logo
         bgPortrait = portrait
         bgTablet = tablet
-        chatBg = chatFile
-        wheelBg = wheelFile
         scratchBg = scratchFile
         boxBg = boxFile
         boxTheme = theme
