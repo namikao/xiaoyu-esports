@@ -5,6 +5,7 @@
         <h2 class="xy-title">客服</h2>
         <p class="xy-sub">
           已注册账号可设为客服，App「客服」页按顺序显示头像；客服本人登录后看到「我的会话」。
+          在线状态由 App 心跳决定（前台每 45 秒一次，90 秒内算在线），不能再手动切换。
         </p>
       </div>
       <a-space wrap>
@@ -36,12 +37,11 @@
           </a-table-column>
           <a-table-column title="在线" :width="110">
             <template #cell="{ record }">
-              <a-switch
-                :model-value="record.online"
-                :disabled="!record.is_agent"
-                :loading="busyId === record.id"
-                @change="saveAgent(record, { online: !!$event })"
-              />
+              <a-tooltip content="App 打开时每 45 秒上报一次心跳，90 秒内有心跳才算在线">
+                <a-tag :color="record.online ? 'green' : 'gray'" size="small">
+                  {{ record.online ? '在线' : '离线' }}
+                </a-tag>
+              </a-tooltip>
             </template>
           </a-table-column>
           <a-table-column title="排序（小在前）" :width="150">
@@ -95,18 +95,16 @@ async function toggleAgent(rec, on) {
     if (on) {
       await api('/api/admin/service/agents', {
         method: 'POST',
-        body: JSON.stringify({ user_id: rec.id, sort_order: rec.sort_order || 0, online: true }),
+        body: JSON.stringify({ user_id: rec.id, sort_order: rec.sort_order || 0 }),
       })
       rec.is_agent = true
-      rec.online = true
       Message.success(`已设 ${rec.nick} 为客服`)
     } else {
       await api(`/api/admin/service/agents/${rec.id}`, { method: 'DELETE' })
       rec.is_agent = false
-      rec.online = false
       Message.success('已取消客服')
     }
-    if (onlyAgents.value) load()
+    load()
   } catch (e) {
     Message.error(e.message)
   } finally {
@@ -123,7 +121,6 @@ async function saveAgent(rec, patch) {
       body: JSON.stringify({
         user_id: rec.id,
         sort_order: patch.sort_order ?? rec.sort_order ?? 0,
-        online: patch.online ?? rec.online,
       }),
     })
     Object.assign(rec, patch)
