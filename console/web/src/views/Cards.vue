@@ -74,7 +74,9 @@
               {{ record.used_by ? record.used_nick || '#' + record.used_by : '—' }}
             </template>
           </a-table-column>
-          <a-table-column title="导入时间" data-index="created_at" :width="165" />
+          <a-table-column title="导入时间" data-index="created_at" :width="190">
+            <template #cell="{ record }"><span class="nowrap">{{ record.created_at }}</span></template>
+          </a-table-column>
           <a-table-column title="备注" :width="150">
             <template #cell="{ record }">
               <span class="xy-sub">{{ record.note || '—' }}</span>
@@ -162,8 +164,10 @@
         <a-form-item label="项目 / 分类">
           <a-select
             v-model="create.project"
+            v-model:input-value="create.projectInput"
             allow-create
             allow-clear
+            :allow-search="{ retainInputValue: true }"
             placeholder="例如 破晓，也可以直接输入新项目"
           >
             <a-option v-for="p in projects" :key="p" :value="p">{{ p }}</a-option>
@@ -194,7 +198,14 @@
           <a-input v-model="edit.name" :max-length="40" />
         </a-form-item>
         <a-form-item label="项目 / 分类">
-          <a-select v-model="edit.project" allow-create allow-clear placeholder="留空表示不分类">
+          <a-select
+            v-model="edit.project"
+            v-model:input-value="edit.projectInput"
+            allow-create
+            allow-clear
+            :allow-search="{ retainInputValue: true }"
+            placeholder="留空表示不分类"
+          >
             <a-option v-for="p in projects" :key="p" :value="p">{{ p }}</a-option>
           </a-select>
         </a-form-item>
@@ -228,8 +239,8 @@ const project = ref('')
 const status = ref('all')
 const q = ref('')
 
-const create = reactive({ open: false, name: '', project: '', note: '', lines: '' })
-const edit = reactive({ open: false, id: 0, name: '', project: '', note: '', code_masked: '' })
+const create = reactive({ open: false, name: '', project: '', projectInput: '', note: '', lines: '' })
+const edit = reactive({ open: false, id: 0, name: '', project: '', projectInput: '', note: '', code_masked: '' })
 
 async function loadProjects() {
   try {
@@ -275,19 +286,21 @@ function onSize(s) {
 }
 
 function openCreate() {
-  Object.assign(create, { open: true, name: '', project: project.value || '', note: '', lines: '' })
+  Object.assign(create, { open: true, name: '', project: project.value || '', projectInput: '', note: '', lines: '' })
 }
 
 async function saveCreate() {
   if (!create.name.trim()) return Message.warning('名称不能为空')
   if (!create.lines.trim()) return Message.warning('先把卡密粘进来')
+  // allow-create 手输未回车时 modelValue 还是空的，取输入框里的文本
+  const proj = (create.projectInput || create.project || '').trim()
   saving.value = true
   try {
     const r = await api('/api/admin/lottery/cards', {
       method: 'POST',
       body: JSON.stringify({
         name: create.name.trim(),
-        project: create.project || '',
+        project: proj,
         note: create.note.trim(),
         lines: create.lines.split('\n'),
       }),
@@ -309,6 +322,7 @@ function openEdit(record) {
     id: record.id,
     name: record.name || '',
     project: record.project || '',
+    projectInput: '',
     note: record.note || '',
     code_masked: record.code_masked,
   })
@@ -317,9 +331,10 @@ function openEdit(record) {
 async function saveEdit() {
   saving.value = true
   try {
+    const proj = (edit.projectInput || edit.project || '').trim()
     await api(`/api/admin/lottery/cards/${edit.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ name: edit.name.trim(), project: edit.project || '', note: edit.note.trim() }),
+      body: JSON.stringify({ name: edit.name.trim(), project: proj, note: edit.note.trim() }),
     })
     Message.success('已保存')
     edit.open = false
@@ -383,6 +398,9 @@ onUnmounted(() => mq.removeEventListener('change', onMq))
 .code {
   font-family: var(--xy-mono, ui-monospace, monospace);
   letter-spacing: 0.5px;
+}
+.nowrap {
+  white-space: nowrap;
 }
 .pager {
   display: flex;
