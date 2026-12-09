@@ -104,7 +104,6 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
     var soundOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
     DarkSystemBars()
     // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
     val bd = rememberLayerBackdrop {
@@ -148,23 +147,7 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            if (sky != null) {
-                Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF17233C), Color(0xFF0B0F1B)))))
-            }
-            // 深色遮罩：把原站那张亮底图压成夜里看的样子
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.62f),
-                            Color.Black.copy(alpha = 0.42f),
-                            Color.Black.copy(alpha = 0.74f),
-                        ),
-                    ),
-                ),
-            )
+            GlassBackdrop()
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -193,7 +176,6 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                             card = card,
                             revealed = revealed,
                             loading = loading,
-                            sky = sky,
                             onStart = {
                                 if (soundOn) WheelSound.boxOpen()
                                 start()
@@ -240,7 +222,6 @@ private fun ScratchStage(
     card: LotteryScratch?,
     revealed: Boolean,
     loading: Boolean,
-    sky: Bitmap?,
     onStart: () -> Unit,
     onReveal: () -> Unit,
 ) {
@@ -252,14 +233,10 @@ private fun ScratchStage(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stageH = maxWidth * 1.02f
         Box(Modifier.fillMaxWidth().height(stageH)) {
-            if (sky != null) {
-                Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
+            // 舞台底：不再铺原站亮底图，跟页面同一套深色
             Box(
                 Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = 0.38f), Color.Black.copy(alpha = 0.62f)),
-                    ),
+                    Brush.verticalGradient(listOf(Color(0xFF141B2E), Color(0xFF0A0E18))),
                 ),
             )
 

@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Paint
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -49,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -77,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -194,7 +199,7 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            GameBg(RemoteAssets.wheelBg, Color(0xFF0C1120), InkBg)
+            GlassBackdrop()
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -589,13 +594,98 @@ private fun Wheel(
 internal val GameGold = Color(0xFFFFD35C)
 
 /**
- * 三个玩法页共用的空壳：只管返回键，进出动画统一由 MainTabs 的 [LotteryOverlayPop] 播
- * （两边都做会退两段，页面自己再等一截只会拖慢）。
+ * 四个玩法页共用的空壳：预测返回手势 + 内容跟着手势缩放/位移。
+ * 页面进出的大动画仍由 MainTabs 的 [LotteryOverlayPop] 播，这里只做手势过程。
  */
 @Composable
 internal fun GamePage(onClose: () -> Unit, content: @Composable (close: () -> Unit) -> Unit) {
-    BackHandler(onBack = onClose)
-    content(onClose)
+    val reduce = rememberReduceMotion()
+    var gesture by remember { mutableFloatStateOf(0f) }
+    // 手势中直接跟手（弹簧只是抹平进度跳变）；取消时目标回到 0，由它弹回
+    val back by animateFloatAsState(
+        targetValue = gesture,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
+        label = "backProgress",
+    )
+    PredictiveBackHandler(enabled = true) { progress ->
+        var done = false
+        try {
+            // 手势每帧进度 0..1；完成时 flow 正常结束，取消时这里抛 CancellationException
+            progress.collect { gesture = it.progress.coerceIn(0f, 1f) }
+            done = true
+        } finally {
+            // 取消才回弹；完成时保持住，交给退出动画，别先弹回再缩
+            if (!done) gesture = 0f
+        }
+        onClose()
+    }
+    // Android 13 以下没有预测手势，退回普通返回键；13+ 同时挂会抢走手势事件
+    if (Build.VERSION.SDK_INT < 33) BackHandler(onBack = onClose)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val v = if (reduce) 0f else back
+                alpha = 1f - 0.25f * v
+                scaleX = 1f - 0.06f * v
+                scaleY = 1f - 0.06f * v
+                translationX = 24.dp.toPx() * v
+            },
+    ) { content(onClose) }
+}
+
+/**
+ * 玩法页统一背景：深蓝渐变 + 三颗缓慢漂移的径向光斑（左紫 / 右青 / 底金）。
+ * 纯绘制，不采样壁纸；漂移放在 graphicsLayer 里读动画值，不触发重组。
+ */
+@Composable
+internal fun GlassBackdrop(modifier: Modifier = Modifier) {
+    val reduce = rememberReduceMotion()
+    val drift = rememberInfiniteTransition(label = "gameBackdrop")
+    val dx by drift.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "driftX",
+    )
+    val dy by drift.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(13000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "driftY",
+    )
+    Box(
+        modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF0B1020))),
+        ),
+    ) {
+        Canvas(
+            Modifier
+                .matchParentSize()
+                // ±3% / ±2% 屏幅的漂移；在绘制层里读值，不产生重组
+                .graphicsLayer {
+                    if (!reduce) {
+                        translationX = (dx - 0.5f) * 0.06f * size.width
+                        translationY = (dy - 0.5f) * 0.04f * size.height
+                    }
+                },
+        ) {
+            drawGlow(Color(0xFF7C5CFF), 0.18f, 0.10f, 0.08f, 0.85f)
+            drawGlow(Color(0xFF2FD8FF), 0.12f, 0.98f, 0.42f, 0.62f)
+            drawGlow(Color(0xFFFFB547), 0.08f, 0.42f, 1.02f, 0.72f)
+        }
+    }
+}
+
+/** 一颗径向光斑：cx/cy 是屏幕宽高比例，r 是相对短边的半径 */
+private fun DrawScope.drawGlow(color: Color, alpha: Float, cx: Float, cy: Float, r: Float) {
+    drawRect(
+        Brush.radialGradient(
+            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * 0.42f), Color.Transparent),
+            center = Offset(size.width * cx, size.height * cy),
+            radius = size.minDimension * r,
+        ),
+    )
 }
 
 /** 结果弹层入场：scale 0.9 → 1 + 淡入 */

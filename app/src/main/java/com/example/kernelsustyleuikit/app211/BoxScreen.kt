@@ -131,7 +131,6 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
     DarkSystemBars()
     // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
     val bd = rememberLayerBackdrop {
@@ -186,28 +185,7 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            if (sky != null) {
-                Image(
-                    bitmap = sky.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF17233C), Color(0xFF0B0F1B)))))
-            }
-            // 深色遮罩：原站那张亮底图在夜里要压下去
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.60f),
-                            Color.Black.copy(alpha = 0.40f),
-                            Color.Black.copy(alpha = 0.72f),
-                        ),
-                    ),
-                ),
-            )
+            GlassBackdrop()
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -236,7 +214,6 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                             info = info,
                             hiddenNo = hiddenNo,
                             loading = loading,
-                            sky = sky,
                             onPick = { openBox(it) },
                         )
                         InfoSheet(
@@ -391,7 +368,6 @@ private fun Stage(
     info: BoxInfo?,
     hiddenNo: Int,
     loading: Boolean,
-    sky: Bitmap?,
     onPick: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -432,20 +408,13 @@ private fun Stage(
                     }
                 },
         ) {
+            // 展台底：跟随页面深色，不再铺原站亮底图
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF131A2E), Color(0xFF090D18))))
             drawIntoCanvas { composeCanvas ->
                 val c = composeCanvas.nativeCanvas
                 val w = size.width
                 val h = size.height
                 val p = enter.value
-
-                if (sky != null) {
-                    val scale = max(w / sky.width, h / sky.height)
-                    val sw = (w / scale).roundToInt().coerceAtMost(sky.width)
-                    val sh = (h / scale).roundToInt().coerceAtMost(sky.height)
-                    val sx = (sky.width - sw) / 2
-                    val sy = (sky.height - sh) / 2
-                    c.drawBitmap(sky, Rect(sx, sy, sx + sw, sy + sh), RectF(0f, 0f, w, h), smoothPaint())
-                }
 
                 val veil = APaint().apply {
                     shader = RadialGradient(
@@ -472,7 +441,7 @@ private fun Stage(
                 val geoms = layoutBoxes(slots.size, w, h)
                 if (geoms.isEmpty()) {
                     val tp = APaint(APaint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xAA4A4A55.toInt()
+                        color = 0xCCB9C2DC.toInt()
                         textSize = emptyTextPx
                         textAlign = APaint.Align.CENTER
                     }

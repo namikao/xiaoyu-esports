@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -93,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -127,6 +131,7 @@ private val ChatInk = Color(0xFFE7E9EA)
  * 两边都有红色未读角标，点进会话读掉就清零。
  */
 @Composable
+@Suppress("UNUSED_PARAMETER") // 背景改成自带光斑底，MainTabs 传进来的壁纸 backdrop 不再用
 fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdrop) {
     var agents by remember { mutableStateOf<List<ServiceAgent>>(emptyList()) }
     var meAgent by remember { mutableStateOf(false) }
@@ -171,6 +176,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
     }
 
     Box(Modifier.fillMaxSize()) {
+        // 列表页和私聊同一套底色，卡片玻璃采样这层，不再采手机壁纸
+        val bd = rememberLayerBackdrop {
+            drawRect(Color(0xFF070A12))
+            drawContent()
+        }
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            ServiceAurora(Modifier.fillMaxSize())
+        }
         Column(Modifier.fillMaxSize().imePadding()) {
             PageHead(
                 title = if (meAgent) "我的会话" else "客服",
@@ -178,7 +191,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
             )
 
             if (session == null) {
-                LoginHintCard(backdrop = backdrop, onNeedLogin = onNeedLogin)
+                LoginHintCard(backdrop = bd, onNeedLogin = onNeedLogin)
             }
 
             val wide = rememberWideScreen()
@@ -193,7 +206,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         item { ServiceEmptyState("还没有用户找你", "用户发来的私信都会出现在这里") }
                     }
                     itemsIndexed(inbox, key = { _, t -> t.threadId }) { i, t ->
-                        ThreadRow(t, i, backdrop) { ServiceChatState.target = ServiceTarget.WithThread(t) }
+                        ThreadRow(t, i, bd) { ServiceChatState.target = ServiceTarget.WithThread(t) }
                     }
                 } else {
                     when {
@@ -203,14 +216,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         }
                     }
                     itemsIndexed(agents, key = { _, a -> a.id }) { i, a ->
-                        AgentRow(a, i, backdrop) {
+                        AgentRow(a, i, bd) {
                             if (session == null) onNeedLogin()
                             else ServiceChatState.target = ServiceTarget.WithAgent(a)
                         }
                     }
                 }
                 item {
-                    RankCard(backdrop) { QiuqiuState.open = true }
+                    RankCard(bd) { QiuqiuState.open = true }
                 }
                 if (err != null) {
                     item {
@@ -761,6 +774,43 @@ private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
     )
 }
 
+/**
+ * 客服页 / 私聊统一底色：深蓝垂直渐变 + 三个缓慢漂移的径向光斑。
+ * 不采样手机壁纸，光斑只用 graphicsLayer 平移（每帧不重组）。
+ */
+@Composable
+private fun ServiceAurora(modifier: Modifier = Modifier) {
+    val drift = rememberInfiniteTransition(label = "aurora")
+    val t by drift.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(14_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "drift",
+    )
+    fun Modifier.glow(color: Color, x: Float, y: Float, radius: Float, dir: Float) = this
+        .graphicsLayer {
+            translationX = (t - 0.5f) * 0.03f * size.width * dir
+            translationY = (t - 0.5f) * 0.03f * size.height * dir
+        }
+        .drawBehind {
+            drawRect(
+                Brush.radialGradient(
+                    colors = listOf(color, color.copy(alpha = 0f)),
+                    center = Offset(size.width * x, size.height * y),
+                    radius = size.minDimension * radius,
+                ),
+            )
+        }
+
+    Box(
+        modifier.background(Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF0B1020)))),
+    ) {
+        Box(Modifier.fillMaxSize().glow(Color(0x297C5CFF), 0.18f, 0.10f, 0.95f, 1f))
+        Box(Modifier.fillMaxSize().glow(Color(0x1A2FD8FF), 0.92f, 0.42f, 0.80f, -1f))
+        Box(Modifier.fillMaxSize().glow(Color(0x12FFB547), 0.45f, 0.98f, 0.85f, 0.6f))
+    }
+}
+
 @Composable
 private fun ChatScaffold(
     avatar: String,
@@ -797,40 +847,50 @@ private fun ChatScaffold(
     var viewerUrl by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = menuFor != null) { menuFor = null }
 
-    val bgPath = RemoteAssets.chatBg
-    val bgBmp = remember(bgPath) {
-        bgPath?.let { p -> runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
-    }
     val bgAlpha by animateFloatAsState(if (entered) 1f else 0f, tween(320), label = "chatBg")
     val accent = MaterialTheme.colorScheme.primary
 
-    // 聊天背景单独一层给顶栏/输入栏玻璃采样
+    // 聊天背景单独一层给顶栏/输入栏玻璃采样（只采这层深色光斑，不采壁纸）
     val bd = rememberLayerBackdrop {
-        drawRect(Color(0xFF0A0D11))
+        drawRect(Color(0xFF070A12))
         drawContent()
     }
-    Box(Modifier.fillMaxSize()) {
+
+    // 预测返回：手指移动时跟手缩放/右移，松手（取消）回弹，走完再关
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    val backAnim by animateFloatAsState(
+        targetValue = backProgress,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
+        label = "backProgress",
+    )
+    PredictiveBackHandler(enabled = menuFor == null) { progress ->
+        try {
+            progress.collect { e -> backProgress = e.progress }
+            onBack()
+        } finally {
+            // 手势取消（松手回弹）时归零；正常走完保持到退出动画结束
+            if (backProgress < 1f) backProgress = 0f
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = backAnim
+                scaleX = 1f - 0.05f * p
+                scaleY = 1f - 0.05f * p
+                translationX = 20.dp.toPx() * p
+                alpha = 1f - 0.2f * p
+            },
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(bd)
                 .graphicsLayer { alpha = bgAlpha },
         ) {
-            if (bgBmp != null) {
-                Image(
-                    bitmap = bgBmp.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color(0xFF101418), Color(0xFF05070A)))),
-                )
-            }
+            ServiceAurora(Modifier.fillMaxSize())
         }
 
         Column(Modifier.fillMaxSize().imePadding()) {
@@ -847,7 +907,7 @@ private fun ChatScaffold(
                     surfaceAlphaOverride = 0.12f,
                     sheen = true,
                 ) {
-                    // 壁纸再亮，白字也清楚
+                    // 深色底上再压一层，玻璃顶栏的白字更稳
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
                     Row(
                         Modifier

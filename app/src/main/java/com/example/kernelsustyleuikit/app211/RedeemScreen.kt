@@ -1,7 +1,5 @@
 package com.example.kernelsustyleuikit.app211
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -41,9 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,15 +60,16 @@ private val RedeemBg = Color(0xFF080B14)
 
 @Composable
 fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
-    BackHandler { onClose() }
+    GamePage(onClose) { close -> RedeemPage(session, onNeedLogin, close) }
+}
 
+@Composable
+private fun RedeemPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
     var info by remember { mutableStateOf<LotteryInfo?>(null) }
     var code by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
     DarkSystemBars()
 
     LaunchedEffect(session?.token) {
@@ -106,23 +102,7 @@ fun RedeemOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () ->
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            if (sky != null) {
-                Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF17233C), Color(0xFF0B0F1B)))))
-            }
-            // 深色遮罩：把原站那张亮底图压成夜里看的样子
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.62f),
-                            Color.Black.copy(alpha = 0.42f),
-                            Color.Black.copy(alpha = 0.74f),
-                        ),
-                    ),
-                ),
-            )
+            GlassBackdrop()
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
