@@ -5,16 +5,22 @@
       <div class="logo">小雨</div>
       <h1 class="xy-title">小雨电竞 · 运营后台</h1>
       <p class="xy-sub">开机图、默认背景、公告、模块，都在这里管</p>
+      <a-input
+        v-model="user"
+        size="large"
+        placeholder="用户名"
+        allow-clear
+        @press-enter="submit"
+      />
       <a-input-password
         v-model="pwd"
         size="large"
-        placeholder="后台管理密码"
+        placeholder="密码"
         allow-clear
         @press-enter="submit"
       />
       <a-button type="primary" size="large" long :loading="loading" @click="submit">进入控制台</a-button>
       <div class="err" v-if="err">{{ err }}</div>
-      <p class="hint">密码与旧后台（:8080/admin）一致</p>
     </div>
   </div>
 </template>
@@ -24,6 +30,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, auth } from '../api'
 
+const user = ref('')
 const pwd = ref('')
 const loading = ref(false)
 const err = ref('')
@@ -31,16 +38,16 @@ const router = useRouter()
 const route = useRoute()
 
 async function submit() {
-  if (!pwd.value.trim() || loading.value) return
+  if (!user.value.trim() || !pwd.value.trim() || loading.value) return
   loading.value = true
   err.value = ''
   try {
-    await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pwd.value.trim() }) })
+    await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ username: user.value.trim(), password: pwd.value.trim() }) })
     auth.logged = true
     auth.checked = true
     router.replace(route.query.next || '/appearance')
   } catch (e) {
-    err.value = e.message === '未登录' ? '密码不对，再试一次' : e.message
+    err.value = e.message || '用户名或密码不对'
   } finally {
     loading.value = false
   }
