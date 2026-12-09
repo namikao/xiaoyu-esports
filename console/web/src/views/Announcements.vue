@@ -5,14 +5,21 @@
         <h2 class="xy-title">官方公告</h2>
         <p class="xy-sub">App 首页弹出/公告页读取的就是这里的内容</p>
       </div>
-      <a-space>
+      <a-space wrap>
         <a-button :loading="loading" @click="load">刷新</a-button>
         <a-button type="primary" @click="openCreate">新建公告</a-button>
       </a-space>
     </div>
 
     <div class="xy-card">
-      <a-table :data="items" :loading="loading" :pagination="false" row-key="id" size="small">
+      <a-table
+        :data="items"
+        :loading="loading"
+        :pagination="false"
+        row-key="id"
+        size="small"
+        :scroll="{ x: 'max-content' }"
+      >
         <template #columns>
           <a-table-column title="#" data-index="id" :width="60" />
           <a-table-column title="标题" data-index="title" ellipsis />
@@ -25,7 +32,7 @@
             </template>
           </a-table-column>
           <a-table-column title="更新时间" data-index="updated_at" :width="170" />
-          <a-table-column title="操作" :width="150">
+          <a-table-column title="操作" :width="150" fixed="right">
             <template #cell="{ record }">
               <a-button size="mini" @click="openEdit(record)">编辑</a-button>
               <a-popconfirm content="确定删除这条公告？" @ok="del(record)">
@@ -37,7 +44,14 @@
       </a-table>
     </div>
 
-    <a-modal v-model:visible="visible" :title="form.id ? '编辑公告' : '新建公告'" width="640px" @ok="save" :ok-loading="saving">
+    <a-modal
+      v-model:visible="visible"
+      :title="form.id ? '编辑公告' : '新建公告'"
+      width="640px"
+      :fullscreen="isMobile"
+      @ok="save"
+      :ok-loading="saving"
+    >
       <a-form :model="form" layout="vertical">
         <a-form-item label="标题" required>
           <a-input v-model="form.title" :max-length="120" show-word-limit />
@@ -60,9 +74,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { api } from '../api'
+
+const mq = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mq.matches)
+const onMq = (e) => (isMobile.value = e.matches)
 
 const items = ref([])
 const loading = ref(false)
@@ -133,7 +151,11 @@ async function del(rec) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  mq.addEventListener('change', onMq)
+  load()
+})
+onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
 
 <style scoped>
@@ -148,5 +170,23 @@ onMounted(load)
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 10px;
+}
+/* 全局 style.css 把 td 背景设成全透明，固定列横向滚动时下层内容会透出来 */
+:deep(.arco-table-col-fixed-right) {
+  background: #111827 !important;
+}
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
 }
 </style>

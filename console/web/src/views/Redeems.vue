@@ -62,7 +62,7 @@
         </a-select>
         <a-button :loading="loading" @click="load">刷新</a-button>
       </a-space>
-      <a-table :data="items" :loading="loading" :pagination="false" size="small" row-key="id">
+      <a-table :data="items" :loading="loading" :pagination="false" size="small" row-key="id" :scroll="{ x: 'max-content' }">
         <template #columns>
           <a-table-column title="卡密" data-index="code" />
           <a-table-column title="类型" :width="90">
@@ -172,7 +172,7 @@ onMounted(load)
   font-size: 12px;
   margin-bottom: 4px;
 }
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .three {
     grid-template-columns: 1fr;
   }

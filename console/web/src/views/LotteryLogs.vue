@@ -12,7 +12,13 @@
     </div>
 
     <div class="xy-card">
-      <a-table :data="items" :loading="loading" :pagination="false" size="small" :scroll="{ x: 760 }">
+      <a-table
+        :data="items"
+        :loading="loading"
+        :pagination="false"
+        size="small"
+        :scroll="{ x: 'max-content' }"
+      >
         <template #columns>
           <a-table-column title="用户" :width="170">
             <template #cell="{ record }">{{ record.nick || record.email || '—' }}</template>
@@ -33,6 +39,7 @@
           :current="page"
           :page-size="pageSize"
           :page-size-options="[20, 50, 100]"
+          :simple="isMobile"
           show-total
           show-jumper
           show-page-size
@@ -45,9 +52,13 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { api } from '../api'
+
+const mq = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mq.matches)
+const onMq = (e) => (isMobile.value = e.matches)
 
 const items = ref([])
 const total = ref(0)
@@ -85,7 +96,11 @@ function onSize(s) {
   load()
 }
 
-onMounted(load)
+onMounted(() => {
+  mq.addEventListener('change', onMq)
+  load()
+})
+onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
 
 <style scoped>
@@ -104,6 +119,23 @@ onMounted(load)
 .pager {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   margin-top: 14px;
 }
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
+  .pager {
+    justify-content: center;
+  }}
 </style>

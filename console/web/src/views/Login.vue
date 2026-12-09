@@ -96,4 +96,17 @@ async function submit() {
   text-align: center;
   margin: 0;
 }
+@media (max-width: 768px) {
+  .wrap {
+    padding: 16px;
+    min-height: 100dvh;
+  }
+  .card {
+    padding: 24px 18px;
+    border-radius: 18px;
+  }
+  .card h1 {
+    font-size: 20px;
+  }
+}
 </style>

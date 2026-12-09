@@ -365,4 +365,33 @@ onMounted(load)
     align-items: flex-start;
   }
 }
+@media (max-width: 768px) {
+  .hero {
+    padding: 18px 16px;
+    gap: 14px;
+  }
+  .hero h2 {
+    font-size: 22px;
+  }
+  .hero-side {
+    width: 100%;
+  }
+  .hero-side .arco-btn {
+    width: 100%;
+  }
+  .section {
+    padding: 16px 14px;
+  }
+  .arco-radio-group {
+    flex-wrap: wrap;
+  }
+  .savebar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .savebar .arco-btn {
+    width: 100%;
+  }
+}
 </style>

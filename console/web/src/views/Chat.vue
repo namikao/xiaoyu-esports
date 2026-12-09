@@ -214,9 +214,29 @@ onUnmounted(() => clearInterval(timer))
   font-weight: 700;
   margin-bottom: 10px;
 }
-@media (max-width: 760px) {
+@media (max-width: 768px) {
   .chat {
     grid-template-columns: 1fr;
+  }
+  .threads {
+    max-height: 220px;
+  }
+  .panel {
+    min-height: 60vh;
+  }
+  .reply {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .reply .arco-btn {
+    width: 100%;
+  }
+  .bubble {
+    max-width: 86%;
+    word-break: break-word;
+  }
+  .card-title {
+    word-break: break-word;
   }
 }
 </style>

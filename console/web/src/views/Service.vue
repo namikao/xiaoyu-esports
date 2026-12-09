@@ -7,7 +7,7 @@
           已注册账号可设为客服，App「客服」页按顺序显示头像；客服本人登录后看到「我的会话」。
         </p>
       </div>
-      <a-space>
+      <a-space wrap>
         <a-input v-model="q" placeholder="搜 QQ 号 / 昵称" allow-clear style="width: 220px" @press-enter="load" />
         <a-checkbox v-model="onlyAgents">只看客服</a-checkbox>
         <a-button :loading="loading" @click="load">刷新</a-button>
@@ -15,7 +15,7 @@
     </div>
 
     <div class="xy-card">
-      <a-table :data="rows" :loading="loading" :pagination="false" row-key="id" size="small">
+      <a-table :data="rows" :loading="loading" :pagination="false" row-key="id" size="small" :scroll="{ x: 'max-content' }">
         <template #columns>
           <a-table-column title="头像" :width="70">
             <template #cell="{ record }">
@@ -167,5 +167,16 @@ onMounted(load)
 }
 .nick {
   font-weight: 600;
+}
+.xy-sub {
+  word-break: break-word;
+}
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
 }
 </style>

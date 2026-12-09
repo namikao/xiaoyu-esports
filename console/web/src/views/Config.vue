@@ -5,7 +5,7 @@
         <h2 class="xy-title">App 配置</h2>
         <p class="xy-sub">8080 主服务的 app_config 键值对，App 通过 /api/v1/config 读取</p>
       </div>
-      <a-space>
+      <a-space wrap>
         <a-button @click="addRow">添加一项</a-button>
         <a-button :loading="loading" @click="load">刷新</a-button>
         <a-button type="primary" :loading="saving" @click="save">保存</a-button>
@@ -15,8 +15,8 @@
     <div class="xy-card">
       <a-spin :loading="loading" style="width: 100%">
         <div v-for="(row, i) in rows" :key="i" class="row">
-          <a-input v-model="row.k" placeholder="键，如 shop_url" style="flex: 0 0 32%" />
-          <a-input v-model="row.v" placeholder="值" style="flex: 1" />
+          <a-input v-model="row.k" class="k" placeholder="键，如 shop_url" />
+          <a-input v-model="row.v" class="v" placeholder="值" />
           <a-button status="danger" size="small" @click="rows.splice(i, 1)">删除</a-button>
         </div>
         <a-empty v-if="!rows.length" description="还没有配置项" />
@@ -88,5 +88,40 @@ onMounted(load)
   gap: 10px;
   margin-bottom: 8px;
   align-items: center;
+}
+.row .k {
+  flex: 0 0 32%;
+  min-width: 0;
+}
+.row .v {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .row .k,
+  .row .v {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .row > .arco-btn {
+    width: 100%;
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <a-layout v-if="isShell" class="shell">
-    <a-layout-sider :width="214" :collapsed-width="0" breakpoint="lg" class="sider">
+    <a-layout-sider v-if="!narrow" :width="214" class="sider">
       <div class="brand">
         <div class="logo">小雨</div>
         <div>
@@ -8,28 +8,26 @@
           <div class="brand-sub">XS CONSOLE · v0.1</div>
         </div>
       </div>
-      <a-menu :selected-keys="[route.path]" @menu-item-click="(k) => router.push(k)">
-        <a-menu-item key="/appearance">外观 · 开机图</a-menu-item>
-        <a-menu-item key="/media">素材库</a-menu-item>
-        <a-menu-item key="/announcements">官方公告</a-menu-item>
-        <a-menu-item key="/service">客服</a-menu-item>
-        <a-menu-item key="/lottery">抽奖</a-menu-item>
-        <a-menu-item key="/lottery-logs">抽奖记录</a-menu-item>
-        <a-menu-item key="/version">版本更新</a-menu-item>
-        <a-menu-item key="/redeems">兑换码</a-menu-item>
-        <a-menu-item key="/modules">Start 模块</a-menu-item>
-        <a-menu-item key="/feedback">意见反馈</a-menu-item>
-        <a-menu-item key="/chat">客服会话</a-menu-item>
-        <a-menu-item key="/config">App 配置</a-menu-item>
-        <a-menu-item key="/smtp">发信邮箱</a-menu-item>
+      <a-menu :selected-keys="[route.path]" @menu-item-click="go">
+        <a-menu-item v-for="m in menus" :key="m.path">{{ m.label }}</a-menu-item>
       </a-menu>
       <div class="sider-foot">对象存储 · 已接管图片</div>
     </a-layout-sider>
+
+    <a-drawer v-model:visible="drawer" placement="left" :width="250" :footer="false" title="小雨电竞">
+      <a-menu :selected-keys="[route.path]" @menu-item-click="go">
+        <a-menu-item v-for="m in menus" :key="m.path">{{ m.label }}</a-menu-item>
+      </a-menu>
+    </a-drawer>
+
     <a-layout>
       <a-layout-header class="topbar">
-        <div class="top-hint">图片走 RainYun 对象存储 · 不占服务器</div>
+        <div class="top-left">
+          <a-button v-if="narrow" class="nav-btn" @click="drawer = true">☰</a-button>
+          <span v-if="narrow" class="top-brand">小雨电竞</span>
+          <span v-else class="top-hint">图片走 RainYun 对象存储 · 不占服务器</span>
+        </div>
         <a-space>
-          <a-button size="small" @click="goOld">旧后台</a-button>
           <a-button size="small" status="danger" @click="logout">退出</a-button>
         </a-space>
       </a-layout-header>
@@ -42,7 +40,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, auth } from './api'
 
@@ -50,8 +48,38 @@ const route = useRoute()
 const router = useRouter()
 
 const isShell = computed(() => route.path !== '/login')
-function goOld() {
-  window.open('http://189.105.81.196:8080/admin', '_blank')
+
+const menus = [
+  { path: '/appearance', label: '外观 · 开机图' },
+  { path: '/media', label: '素材库' },
+  { path: '/announcements', label: '官方公告' },
+  { path: '/service', label: '客服' },
+  { path: '/lottery', label: '抽奖' },
+  { path: '/lottery-logs', label: '抽奖记录' },
+  { path: '/version', label: '版本更新' },
+  { path: '/redeems', label: '兑换码' },
+  { path: '/modules', label: 'Start 模块' },
+  { path: '/feedback', label: '意见反馈' },
+  { path: '/chat', label: '客服会话' },
+  { path: '/config', label: 'App 配置' },
+  { path: '/smtp', label: '发信邮箱' },
+]
+
+// 1024px 以下不显示固定 sider，改用抽屉
+const mq = window.matchMedia('(max-width: 1023px)')
+const narrow = ref(mq.matches)
+const drawer = ref(false)
+
+function onResize(e) {
+  narrow.value = e.matches
+  if (!e.matches) drawer.value = false
+}
+mq.addEventListener('change', onResize)
+onUnmounted(() => mq.removeEventListener('change', onResize))
+
+function go(path) {
+  drawer.value = false
+  router.push(path)
 }
 
 async function logout() {
@@ -120,24 +148,51 @@ async function logout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 12px;
+}
+
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .top-hint {
   color: var(--xy-sub);
   font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-btn {
+  flex: none;
+}
+
+.top-brand {
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .content {
   padding: 14px 26px 40px;
 }
 
-@media (max-width: 760px) {
-  .content {
-    padding: 10px 12px 30px;
-  }
+@media (max-width: 1023px) {
   .topbar {
-    padding: 14px 12px 6px;
+    padding: 12px 12px 4px;
+  }
+  .content {
+    padding: 12px 16px 30px;
+  }
+}
+
+@media (max-width: 767px) {
+  .content {
+    padding: 12px;
   }
 }
 </style>

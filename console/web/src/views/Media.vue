@@ -5,7 +5,7 @@
         <h2 class="xy-title">素材库</h2>
         <p class="xy-sub">图片存在 RainYun 对象存储，不占服务器内存/磁盘。PNG / JPG / WEBP，单张 ≤ 8MB。</p>
       </div>
-      <a-space>
+      <a-space wrap>
         <a-button :loading="loading" @click="load">刷新</a-button>
         <a-button type="primary" :loading="busy" @click="pick">{{ busy ? '上传中…' : '上传图片' }}</a-button>
       </a-space>
@@ -134,5 +134,29 @@ onMounted(load)
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
+}
+@media (max-width: 768px) {
+  .head {
+    align-items: stretch;
+  }
+  .head > .arco-space {
+    width: 100%;
+  }
+  .head > .arco-space :deep(.arco-space-item) {
+    flex: 1;
+  }
+  .head > .arco-space :deep(.arco-btn) {
+    width: 100%;
+  }
+  .media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .media-item img {
+    height: 110px;
+  }
+  .media-meta {
+    padding: 8px 10px;
+  }
 }
 </style>
