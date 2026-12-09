@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -443,7 +444,7 @@ private fun DriverStatusCard(
                 .padding(horizontal = 16.dp, vertical = 15.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(on = injected, breath = breath, size = 9.dp)
+                StatusDot(on = injected, breath = breath, dotSize = 9.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -513,10 +514,10 @@ private fun InfoLine(label: String, value: String) {
 
 /** 状态圆点：在线绿色带呼吸光晕，离线灰色。 */
 @Composable
-private fun StatusDot(on: Boolean, breath: State<Float>, size: Dp = 8.dp) {
+private fun StatusDot(on: Boolean, breath: State<Float>, dotSize: Dp = 8.dp) {
     Box(
         Modifier
-            .size(size * 2.6f)
+            .size(dotSize * 2.6f)
             .drawBehind {
                 if (!on) return@drawBehind
                 val b = breath.value
@@ -645,7 +646,7 @@ private fun StartModuleRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(on = injected, breath = breath, size = 6.dp)
+                    StatusDot(on = injected, breath = breath, dotSize = 6.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
                         module.title,
@@ -912,7 +913,7 @@ private fun StartModuleSheet(
             pad = 18.dp,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(on = installed, breath = breath, size = 8.dp)
+                StatusDot(on = installed, breath = breath, dotSize = 8.dp)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     module.title,
