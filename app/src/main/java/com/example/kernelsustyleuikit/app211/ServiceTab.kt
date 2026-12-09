@@ -12,11 +12,17 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -27,7 +33,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -54,13 +59,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Leaderboard
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -169,25 +170,11 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
         }
     }
 
-    var menuOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
             PageHead(
                 title = if (meAgent) "我的会话" else "客服",
                 sub = if (meAgent) "用户发给你的私信都在这里" else "有问题直接找客服私信，看到就会回",
-                trailing = {
-                    Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "菜单",
-                        tint = Color.White.copy(alpha = 0.8f),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable { menuOpen = true }
-                            .padding(8.dp),
-                    )
-                },
             )
 
             if (session == null) {
@@ -202,14 +189,18 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             ) {
                 if (meAgent) {
-                    item { if (inbox.isEmpty()) EmptyHint("还没有用户找你，先等着吧") }
+                    if (inbox.isEmpty()) {
+                        item { ServiceEmptyState("还没有用户找你", "用户发来的私信都会出现在这里") }
+                    }
                     itemsIndexed(inbox, key = { _, t -> t.threadId }) { i, t ->
                         ThreadRow(t, i, backdrop) { ServiceChatState.target = ServiceTarget.WithThread(t) }
                     }
                 } else {
-                    item {
-                        if (loading) EmptyHint("正在加载客服…")
-                        else if (agents.isEmpty()) EmptyHint("客服都休息了，晚点再来")
+                    when {
+                        loading -> item { EmptyHint("正在加载客服…") }
+                        agents.isEmpty() -> item {
+                            ServiceEmptyState("客服都休息了", "晚点再来，看到消息一定会回你")
+                        }
                     }
                     itemsIndexed(agents, key = { _, a -> a.id }) { i, a ->
                         AgentRow(a, i, backdrop) {
@@ -217,6 +208,9 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                             else ServiceChatState.target = ServiceTarget.WithAgent(a)
                         }
                     }
+                }
+                item {
+                    RankCard(backdrop) { QiuqiuState.open = true }
                 }
                 if (err != null) {
                     item {
@@ -230,182 +224,29 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                 }
             }
         }
-
-        if (menuOpen) {
-            // 点空白关菜单；菜单用液态玻璃，和更新横幅同一套
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { menuOpen = false },
-            )
-            Box(
-                Modifier.fillMaxSize().padding(top = 58.dp, end = 20.dp),
-                contentAlignment = Alignment.TopEnd,
-            ) {
-                ServiceMenuCard(
-                    backdrop = backdrop,
-                    onLottery = {
-                        menuOpen = false
-                        LotteryState.open = true
-                    },
-                    onScratch = {
-                        menuOpen = false
-                        ScratchState.open = true
-                    },
-                    onBox = {
-                        menuOpen = false
-                        BoxState.open = true
-                    },
-                    onRank = {
-                        menuOpen = false
-                        QiuqiuState.open = true
-                    },
-                    onRedeem = {
-                        menuOpen = false
-                        RedeemState.open = true
-                    },
-                )
-            }
-        }
     }
 }
 
+/** 查排名入口：抽奖四件套搬去首页后，客服页只留这一个工具卡。 */
 @Composable
-private fun ServiceMenuCard(
-    backdrop: Backdrop,
-    onLottery: () -> Unit,
-    onScratch: () -> Unit,
-    onBox: () -> Unit,
-    onRank: () -> Unit,
-    onRedeem: () -> Unit,
-) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val scale by animateFloatAsState(
-        targetValue = if (shown) 1f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
-        label = "menuIn",
-    )
-    LiquidGlassBox(
+private fun RankCard(backdrop: Backdrop, onClick: () -> Unit) {
+    LiquidGlassCard(
         backdrop = backdrop,
         modifier = Modifier
-            .width(200.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = scale.coerceIn(0f, 1f)
-            },
-        style = LiquidGlassStyle.Panel,
-        radius = 20.dp,
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+        radius = 18.dp,
+        onClick = onClick,
     ) {
-        // 壁纸再亮，白字也清楚
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.38f)))
-        Column(Modifier.padding(8.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .clickable { onLottery() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFF86FB6), Color(0xFF8B6CFF)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.CardGiftcard,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("幸运转盘", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("积分 · 抽奖券", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
-            }
-        }
-        Box(
-            Modifier
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.08f)),
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .clickable { onScratch() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFFB25E), Color(0xFFFF6FB6)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("刮刮乐", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("每天免费 1 次", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
-            }
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .clickable { onBox() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF3FD0FF), Color(0xFF8B6CFF)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Inventory2,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("潮玩盲盒", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("一盒一奖 · 拆到才知道", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
-            }
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .clickable { onRank() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(34.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(Color(0xFF3FD0FF), Color(0xFF57E0B8)))),
                 contentAlignment = Alignment.Center,
@@ -414,56 +255,26 @@ private fun ServiceMenuCard(
                     Icons.Rounded.Leaderboard,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("查排名", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("球球号 · 排名 / 批量", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
-            }
-        }
-        Box(
-            Modifier
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.08f)),
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .clickable { onRedeem() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFF4C95D), Color(0xFF8B6CFF)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Key,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("查排名", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "球球号 · 排名 / 批量",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("兑换码", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("输入卡密 · 积分 / 抽奖券", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
-            }
-        }
+            Text("进入 ›", color = Color(0xFF7CD2FF), fontSize = 12.sp)
         }
     }
 }
 
 @Composable
-private fun PageHead(title: String, sub: String, trailing: @Composable (() -> Unit)? = null) {
+private fun PageHead(title: String, sub: String) {
     Row(
         Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.Top,
@@ -479,7 +290,6 @@ private fun PageHead(title: String, sub: String, trailing: @Composable (() -> Un
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        trailing?.invoke()
     }
 }
 
@@ -634,8 +444,24 @@ private fun ThreadRow(t: ServiceThread, index: Int, backdrop: Backdrop, onClick:
 
 @Composable
 private fun UnreadBadge(count: Int) {
+    // 未读红点轻微呼吸，比静止红点更容易被注意到；系统关动画时保持静止
+    val reduce = rememberReduceMotion()
+    val pulse = rememberInfiniteTransition(label = "unreadPulse")
+    val scale by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = if (reduce) 1f else 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "unreadScale",
+    )
     Box(
         Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
             .background(UnreadRed)
             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -653,6 +479,34 @@ private fun UnreadBadge(count: Int) {
 private fun EmptyHint(text: String) {
     Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
         Text(text, color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp)
+    }
+}
+
+/** 空态：渐变圆插画 + 标题/说明，和设置页的玻璃风格一致。 */
+@Composable
+private fun ServiceEmptyState(title: String, sub: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xCC2FD8FF), Color(0xCC2E6BFF)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Forum,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(34.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(5.dp))
+        Text(sub, color = Color.White.copy(alpha = 0.5f), fontSize = 12.5.sp)
     }
 }
 
@@ -682,7 +536,7 @@ private fun List<ServiceMessage>.withReadUpto(mySender: String, upto: Int): List
     }
 }
 
-/** 整屏聊天浮层：右侧滑入 + 淡入；返回时反向滑出，动画走完再真正关闭。 */
+/** 整屏聊天浮层：弹入（右滑 1/6 + 淡入 + 0.98 缩放）→ 返回先播 220ms 滑出再真正关闭。 */
 @Composable
 fun ServiceChatOverlay(target: ServiceTarget, token: String, onClose: () -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -690,6 +544,7 @@ fun ServiceChatOverlay(target: ServiceTarget, token: String, onClose: () -> Unit
     val scope = rememberCoroutineScope()
     val close: () -> Unit = {
         if (open) {
+            // 手势返回 / 顶栏返回都走这里：先播退出，动画结束才回调，避免直接闪没
             open = false
             scope.launch {
                 delay(220)
@@ -702,19 +557,25 @@ fun ServiceChatOverlay(target: ServiceTarget, token: String, onClose: () -> Unit
         transitionSpec = {
             if (targetState) {
                 (
-                    slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 3 } +
-                        fadeIn(tween(200))
-                    ).togetherWith(fadeOut(tween(80)))
+                    slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 6 } +
+                        fadeIn(tween(200)) +
+                        scaleIn(
+                            initialScale = 0.98f,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+                        )
+                    ).togetherWith(fadeOut(tween(90)))
             } else {
-                fadeIn(tween(80)).togetherWith(
-                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } +
-                        fadeOut(tween(180)),
+                fadeIn(tween(90)).togetherWith(
+                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 6 } +
+                        scaleOut(targetScale = 0.98f, animationSpec = tween(220)) +
+                        fadeOut(tween(200)),
                 )
             }
         },
         label = "serviceChat",
     ) { shown ->
         if (shown) {
+            // 预测返回手势也只会触发 close()，退出动画播完才移除浮层
             BackHandler { close() }
             when (target) {
                 is ServiceTarget.WithAgent -> UserChat(target.agent, token, close)
@@ -981,9 +842,10 @@ private fun ChatScaffold(
                 LiquidGlassBox(
                     backdrop = bd,
                     modifier = Modifier.fillMaxWidth(),
+                    style = LiquidGlassStyle.Panel,
                     shape = RectangleShape,
-                    surfaceAlphaOverride = 0.08f,
-                    sheen = false,
+                    surfaceAlphaOverride = 0.12f,
+                    sheen = true,
                 ) {
                     // 壁纸再亮，白字也清楚
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
@@ -1095,9 +957,10 @@ private fun ChatScaffold(
                 LiquidGlassBox(
                     backdrop = bd,
                     modifier = Modifier.fillMaxWidth(),
+                    style = LiquidGlassStyle.Panel,
                     shape = RectangleShape,
-                    surfaceAlphaOverride = 0.08f,
-                    sheen = false,
+                    surfaceAlphaOverride = 0.12f,
+                    sheen = true,
                 ) {
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.26f)))
                     Column(
@@ -1308,9 +1171,9 @@ private fun BubbleShell(
     LiquidGlassBox(
         backdrop = null,
         modifier = modifier.widthIn(max = 268.dp),
-        style = LiquidGlassStyle.Capsule,
+        style = LiquidGlassStyle.Panel,
         shape = shape,
-        surfaceAlphaOverride = 0.10f,
+        surfaceAlphaOverride = 0.12f,
     ) {
         Box(
             Modifier
