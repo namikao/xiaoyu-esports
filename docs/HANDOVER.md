@@ -16,7 +16,7 @@
   App 代码、控制台、文档里的地址都已换成新 IP；8080 / 8081 健康检查返回 200。
 - 服务器上的服务：`211-backend`（:8080，历史名字，别改）、`xiaoyu-console`（:8081）、构建环境 `/opt/build211`。
 - **CI**：`.github/workflows/build.yml`。PR / push 跑 `assembleDebug`；手动 Run 出签名 release。**4 个签名 Secrets 已配好**，可以直接出正式包。
-- **版本已统一到 `1.0.2` / `129`**（和线上一一致）。线上那版的球球排行源码（QiuqiuApi / QiuqiuScreen / assets/qiuqiu）已经补进仓库。
+- **版本以仓库 `build.gradle.kts` 为准**（与线上一致）。线上那版的球球排行源码（QiuqiuApi / QiuqiuScreen / assets/qiuqiu）已经补进仓库。
 - 压缩包里带 `release.jks`（与服务器同一把签名），放进仓库根就能本地出 release；**别提交它**。
 - 仓库里没有任何凭据；`.secrets.local.md`、`sign.properties`、`.backend-pull/` 都被 `.gitignore` 排除。
 
@@ -51,8 +51,8 @@
 - 仓库 namikao/xiaoyu-esports，public；main 需要 PR + 1 个 review
 - Android：Kotlin + Compose，包名 com.xiaoyu.dj，后端 http://189.105.81.196:8080
 - 控制台：console/（Vue 3 + FastAPI），:8081
-- CI：GitHub Actions，PR 跑 assembleDebug；release 需要 Secrets（尚未配置）
-- 线上 1.0.2/129，仓库 1.0.1/128，发版前核对
+- CI：GitHub Actions，PR 跑 assembleDebug；release 用 Secrets 签名（已配好）
+- 发版前核对：线上 `GET /api/v1/config` 的版本码必须小于仓库 `build.gradle.kts`
 
 开工前先向我复述：你准备做什么、改哪些文件、怎么验证、有什么风险。
 我确认范围后再动手。改完按 2.4 交底并 commit + push。

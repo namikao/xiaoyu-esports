@@ -82,7 +82,7 @@ scope 用模块名：`auth`、`posts`、`theme`、`api`、`backend`、`build`、
 ```
 feat(auth): 登录页改成分段切换并支持 QQ 号自动补全
 fix(backend): 修正发件人中文名导致的 UnicodeEncodeError
-chore(build): 版本号升到 105 / 0.1.3
+chore(build): 版本号升到 X / Y
 docs(agents): 补充服务器运维命令
 ```
 
@@ -286,7 +286,7 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 | 源码根 | `KernelSU-Style-UI-Kit-0.1.2/`（模板底座） |
 | 包名 | `com.xiaoyu.dj`（与 211 的 `com.debuggc` 分开，可同机共存；定了就别再改） |
 | namespace | `com.example.kernelsustyleuikit`（不改，改了要动一百多个文件） |
-| 当前版本 | versionCode `105` / versionName `0.1.3` |
+| 当前版本 | 见根 `build.gradle.kts` 的 `managerVersionCode` / `managerVersionName` |
 | minSdk | 31 |
 | compileSdk / targetSdk | 37（SDK 包名 `platforms;android-37.0`） |
 | UI | Jetpack Compose + Material3 + Miuix 双渲染 |
