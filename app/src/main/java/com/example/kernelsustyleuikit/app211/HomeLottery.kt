@@ -56,8 +56,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFeature
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -67,8 +65,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 
-/** 数字用等宽字形，积分/券跳动时不会左右抖 */
-private val TabularNums = TextStyle(fontFeatureSettings = listOf(FontFeature("tnum", 1)))
 private val PointGold = Color(0xFFFFD35C)
 private val TicketCyan = Color(0xFF9BE7FF)
 
@@ -258,7 +254,6 @@ private fun HeroStat(label: String, value: Int, tint: Color, modifier: Modifier 
             color = tint,
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
-            style = TabularNums,
             maxLines = 1,
         )
     }
