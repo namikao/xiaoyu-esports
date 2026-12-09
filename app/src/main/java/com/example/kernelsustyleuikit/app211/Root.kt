@@ -22,6 +22,9 @@ fun App211Root() {
     // 后台外观配置（开机图 / 默认背景）：先上缓存，再静默更新
     LaunchedEffect(Unit) { RemoteAssets.refresh(ctx) }
 
+    // 在线心跳：登录且 App 在前台才上报
+    Presence.Bind(session?.token)
+
     if (stage < 2) {
         // Logo 页固定深色；公益页跟随 App 主题（浅色主题下用浅色背景）
         App211Theme(forceDark = stage == 0) {

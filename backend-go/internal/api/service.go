@@ -240,20 +240,20 @@ type svcAdminThread struct {
 func (s *Server) svcAgentOr404(agentID int64) (svcAgentPublic, error) {
 	var (
 		a           svcAgentPublic
-		online      int
+		lastSeen    int64
 		email, nick string
 	)
 	err := s.Store.DB.QueryRow(
-		`SELECT a.user_id, a.online, u.email, u.nick FROM service_agents a
+		`SELECT a.user_id, u.last_seen_at, u.email, u.nick FROM service_agents a
 		 JOIN users u ON u.id = a.user_id WHERE a.user_id = ?`,
 		agentID,
-	).Scan(&a.ID, &online, &email, &nick)
+	).Scan(&a.ID, &lastSeen, &email, &nick)
 	if err != nil {
 		return a, err
 	}
 	a.Nick = svcNickOrDefault(email, nick)
 	a.Avatar = svcAvatar(email)
-	a.Online = online != 0
+	a.Online = onlineAt(lastSeen, time.Now().Unix())
 	return a, nil
 }
 
@@ -316,7 +316,7 @@ func (s *Server) serviceAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.Store.DB.Query(
-		`SELECT a.user_id, a.online, u.email, u.nick FROM service_agents a
+		`SELECT a.user_id, u.last_seen_at, u.email, u.nick FROM service_agents a
 		 JOIN users u ON u.id = a.user_id ORDER BY a.sort_order ASC, a.user_id ASC`,
 	)
 	if err != nil {
@@ -324,15 +324,15 @@ func (s *Server) serviceAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type agentRow struct {
-		id     int64
-		online int
-		email  string
-		nick   string
+		id       int64
+		lastSeen int64
+		email    string
+		nick     string
 	}
 	var list []agentRow
 	for rows.Next() {
 		var a agentRow
-		if err := rows.Scan(&a.id, &a.online, &a.email, &a.nick); err != nil {
+		if err := rows.Scan(&a.id, &a.lastSeen, &a.email, &a.nick); err != nil {
 			rows.Close()
 			fail(w, http.StatusInternalServerError, "读取客服失败")
 			return
@@ -364,13 +364,14 @@ func (s *Server) serviceAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := []svcAgentItem{}
+	now := time.Now().Unix()
 	for _, a := range list {
 		items = append(items, svcAgentItem{
 			svcAgentPublic: svcAgentPublic{
 				ID:     a.id,
 				Nick:   svcNickOrDefault(a.email, a.nick),
 				Avatar: svcAvatar(a.email),
-				Online: a.online != 0,
+				Online: onlineAt(a.lastSeen, now),
 			},
 			Unread:      unread[a.id],
 			LastMessage: last[a.id],
@@ -786,7 +787,7 @@ func (s *Server) serviceInboxReply(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminServiceAgents(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Store.DB.Query(
-		`SELECT a.user_id, a.sort_order, a.online, a.created_at, u.email, u.nick
+		`SELECT a.user_id, a.sort_order, u.last_seen_at, a.created_at, u.email, u.nick
 		 FROM service_agents a JOIN users u ON u.id = a.user_id
 		 ORDER BY a.sort_order ASC, a.user_id ASC`,
 	)
@@ -796,20 +797,21 @@ func (s *Server) adminServiceAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	items := []svcAdminAgent{}
+	now := time.Now().Unix()
 	for rows.Next() {
 		var (
-			it     svcAdminAgent
-			online int
-			email  string
-			nick   string
+			it       svcAdminAgent
+			lastSeen int64
+			email    string
+			nick     string
 		)
-		if err := rows.Scan(&it.ID, &it.SortOrder, &online, &it.CreatedAt, &email, &nick); err != nil {
+		if err := rows.Scan(&it.ID, &it.SortOrder, &lastSeen, &it.CreatedAt, &email, &nick); err != nil {
 			fail(w, http.StatusInternalServerError, "读取客服失败")
 			return
 		}
 		it.Nick = svcNickOrDefault(email, nick)
 		it.Avatar = svcAvatar(email)
-		it.Online = online != 0
+		it.Online = onlineAt(lastSeen, now)
 		it.Email = email
 		items = append(items, it)
 	}
