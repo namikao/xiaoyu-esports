@@ -16,3 +16,7 @@ dist/
 .openchamber/
 *.apk
 *.jks
+backend/data/
+backend/.venv/
+backend/__pycache__/
+backend/module_apk_assets/module.keystore

@@ -6,7 +6,7 @@ Android 客户端 + 运营控制台，私有项目。
 |---|---|---|
 | App | `app/` | Kotlin · Jetpack Compose · Material3 / Miuix |
 | 运营控制台 | `console/` | Vue 3 · Arco Design · FastAPI |
-| 后端 | 服务器（本仓库 `.backend-pull/` 为拉取副本，不提交） | FastAPI |
+| 后端 | `backend/`（与线上 `/opt/211-backend` 同源） | FastAPI · SQLite |
 
 - 包名 `com.xiaoyu.dj`（与 211 电竞的 `com.debuggc` 分离，可同机共存）
 - 后端地址 `http://189.105.81.196:8080`，控制台 `:8081`
@@ -26,6 +26,7 @@ cp sign.example.properties sign.properties   # 向维护者要 keystore 与密�
 ./gradlew :app:assembleDebug                 # 需 JDK 21 + Android SDK 37
 ```
 
+- 后端部署：`backend/README.md`
 - 环境要求与模板说明：`docs/GETTING_STARTED.zh-CN.md`
 - 控制台：`console/README.md`
 
