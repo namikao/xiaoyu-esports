@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS service_messages (
     thread_id INTEGER NOT NULL,
     sender TEXT NOT NULL,
     body TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text',
+    media_url TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_service_msg ON service_messages(thread_id, id);
 `
@@ -61,6 +63,13 @@ func (s *Server) initServiceTables() error {
 			return err
 		}
 	}
+	// 图片消息 / 撤回：老库用 ALTER 补列，列已存在时 PRAGMA 会拦住。
+	if err := svcAddTextColumn(s.Store.DB, "service_messages", "kind", "text"); err != nil {
+		return err
+	}
+	if err := svcAddTextColumn(s.Store.DB, "service_messages", "media_url", ""); err != nil {
+		return err
+	}
 	for _, col := range []string{"read_user_upto", "read_agent_upto"} {
 		if err := svcAddColumn(s.Store.DB, "service_threads", col, 0); err != nil {
 			return err
@@ -76,6 +85,16 @@ func svcAddColumn(db *sql.DB, table, col string, def int) error {
 		return err
 	}
 	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT %d", table, col, def))
+	return err
+}
+
+// svcAddTextColumn 与 svcAddColumn 同理，用于 TEXT 列；def 只来自代码常量。
+func svcAddTextColumn(db *sql.DB, table, col, def string) error {
+	has, err := svcHasColumn(db, table, col)
+	if err != nil || has {
+		return err
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s TEXT NOT NULL DEFAULT '%s'", table, col, def))
 	return err
 }
 

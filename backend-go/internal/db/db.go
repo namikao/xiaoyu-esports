@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -57,7 +58,8 @@ CREATE TABLE IF NOT EXISTS users (
     nick TEXT NOT NULL DEFAULT '',
     pwd_hash TEXT NOT NULL,
     last_seen TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    banned INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_tokens (
     token TEXT PRIMARY KEY,
@@ -139,6 +141,10 @@ func Open(path string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
+	if err := s.ensureUserColumns(); err != nil {
+		d.Close()
+		return nil, err
+	}
 	if err := s.seed(); err != nil {
 		d.Close()
 		return nil, err
@@ -178,6 +184,15 @@ func (s *Store) ensureStartModuleColumns() error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// ensureUserColumns 给线上老库补 banned 列（新库建表时已含）；重复执行会命中 duplicate column，忽略即可。
+func (s *Store) ensureUserColumns() error {
+	_, err := s.DB.Exec(`ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
 	}
 	return nil
 }
