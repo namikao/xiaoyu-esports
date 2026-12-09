@@ -7,7 +7,6 @@ package com.example.kernelsustyleuikit.app211
 
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.asState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -64,7 +63,12 @@ fun rememberGlassEnter(index: Int = 0, step: Long = 38L, maxStagger: Int = 8): S
         delay(startIndex * step)
         p.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
     }
-    return p.asState()
+    // 包成 State，只在绘制阶段读 value，动画期间不触发重组
+    return remember(p) {
+        object : State<Float> {
+            override val value: Float get() = p.value
+        }
+    }
 }
 
 /** 把入场进度画成位移/缩放/透明度；读值在绘制阶段，不触发重组。 */
