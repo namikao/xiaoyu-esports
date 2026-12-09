@@ -15,8 +15,9 @@
 - **服务器已迁到 `189.105.81.196`**（RainYun，小雨电竞专用），旧机 `154.12.60.125` 停用。
   App 代码、控制台、文档里的地址都已换成新 IP；8080 / 8081 健康检查返回 200。
 - 服务器上的服务：`211-backend`（:8080，历史名字，别改）、`xiaoyu-console`（:8081）、构建环境 `/opt/build211`。
-- **CI**：`.github/workflows/build.yml`。PR / push 跑 `assembleDebug`（已跑通）；手动 Run 出签名 release，但 **GitHub Secrets 还没配 keystore**，所以现在只能本地构建 release。
-- **线上版本 `1.0.2` / `129`，仓库里是 `1.0.1` / `128`**。发版前先核对，别把版本号改回去。
+- **CI**：`.github/workflows/build.yml`。PR / push 跑 `assembleDebug`；手动 Run 出签名 release。**4 个签名 Secrets 已配好**，可以直接出正式包。
+- **版本已统一到 `1.0.2` / `129`**（和线上一一致）。线上那版的球球排行源码（QiuqiuApi / QiuqiuScreen / assets/qiuqiu）已经补进仓库。
+- 压缩包里带 `release.jks`（与服务器同一把签名），放进仓库根就能本地出 release；**别提交它**。
 - 仓库里没有任何凭据；`.secrets.local.md`、`sign.properties`、`.backend-pull/` 都被 `.gitignore` 排除。
 
 ## 第一次上手

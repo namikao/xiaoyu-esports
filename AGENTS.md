@@ -10,8 +10,8 @@
 
 | 角色 | 人 | GitHub | 职责 |
 |---|---|---|---|
-| 主维护 / 发布负责人 | 浪颜 | `@langyannb` | 合并 `main`、构建 APK、部署服务器、管理仓库权限 |
-| 共同维护 | （朋友） | `@gucinb` | 功能开发、修 bug、文档、测试；**不能直接合并 `main`、不能部署** |
+| 主维护 / 发布负责人 | 浪颜 | `@langyannb` | 手机性能一般 → 主要靠 GitHub Actions 构建；合并 `main`、部署服务器、发版 |
+| 共同维护 | 朋友（gucinb） | `@gucinb` | 手机性能好 → **本地编译**；功能开发、修 bug、测试；**不能合并 `main`、不能部署、不能发版** |
 
 - 两人**平权开发**：谁都能开分支、开 PR、提改动。
 - **只有主维护能合并到 `main`、能构建发版、能上服务器。** 朋友要发布时，把分支推到仓库 + 开 PR，交给浪颜合并发布。
@@ -121,7 +121,7 @@ gh pr merge --squash --delete-branch          # 6. 合并（用户点头后）
 | 人 | 分支前缀 | 例子 |
 |---|---|---|
 | 浪颜 | `lanyan/` | `lanyan/fix-login-crash` |
-| 朋友 | `<你的名字>/` | `<你>/feat-redeem-page` |
+| 朋友 | `gucinb/` | `gucinb/feat-redeem-page` |
 
 - **一条分支同一时间只属于一个人。** agent 不许切换到、提交到、rebase 别人正在开的分支。
 - agent 不许 `git push --force`、不许用 `git reset --hard` 覆盖远程已有提交。要撤销已推的东西，用 `git revert`。
@@ -188,13 +188,27 @@ Agent: <工具名> <模型>
 4. 改完先汇报：改了哪些文件、为什么、怎么验证、遗留问题；汇报完立即 commit 并 push 到我自己的分支（一个需求一个提交）。
 ```
 
+### 2.10 版本号与发版（唯一真相，防止两个人改错版本）
+
+- 版本号**只写在根 `build.gradle.kts`** 的 `managerVersionCode`（整数，每次 +1）和 `managerVersionName`。其他地方一律不写版本号。
+- **谁都不许在自己的功能分支里顺手改版本号。** 版本号改动单独一个提交、单独一个 PR：`chore(build): 版本号升到 X / Y`。
+- 发版只有一条顺序：
+  1. 功能 PR 全部合并进 `main`
+  2. 浪颜改版本号（或朋友开版本号 PR，浪颜合并）
+  3. Actions 手动 Run → `assembleRelease`（用 Secrets 签名）
+  4. 控制台「版本更新」页上传 APK，填**比线上大的**版本码，发布
+- 发版前核对线上：`GET /api/v1/config` 的 `apk_version_code` / `apk_version_name`，仓库版本必须比它大。
+- **两个人同时发版是事故**：发版前在群里说「我发版」，发完再说「发完」。
+- 线上版本比仓库新时（曾经出现过 1.0.2 在线上、仓库还停在 1.0.1）：**先把线上那版的源码补进仓库并合并，再改版本号**。只改数字不补代码 = 下一版把功能改没。
+- 版本号对不上时，以**仓库 `main` 的 `build.gradle.kts`** 为准去查，不要看 APK 文件名猜。
+
 ### 2.9 新成员上手（朋友第一次用）
 
 1. 接受 GitHub 邀请（Write 权限），`git clone https://github.com/namikao/xiaoyu-esports.git`
-2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0；有电脑就本地编译，环境不全就看 GitHub Actions 的结果（见第五节）
+2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0。**两个人的开发机都是手机**：gucinb 的手机能本地 `./gradlew` 编译；浪颜的手机编译不了，以 GitHub Actions 的结果为准（见第五节）
 3. `cp sign.example.properties sign.properties`，向浪颜要 keystore 和密码；`local.properties` 填自己的 SDK 路径。**这两个文件永远不提交。**
 4. 开 agent，发上面的开场白
-5. 建分支：`git switch -c <你的名字>/feat-xxx`
+5. 建分支：`git switch -c gucinb/feat-xxx`
 6. 改完构建通过 → `git push -u origin <分支>` → `gh pr create --fill`
 7. 等浪颜 review 合并；合并后 `git switch main && git pull`，删本地分支
 
@@ -351,7 +365,7 @@ gh secret set KEY_PASSWORD -R namikao/xiaoyu-esports
 - secret 只在 `workflow_dispatch` 的 release 步骤里使用，禁止在别处 echo 出来。
 - `maven.aliyun.com` 偶发 502，重跑一次即可。
 
-### 5.2 本地编译（有电脑的人）
+### 5.2 本地编译（gucinb 的机器）
 
 需要 JDK 21、Android SDK Platform 37、Build Tools 37.0.0。
 
