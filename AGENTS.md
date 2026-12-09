@@ -204,16 +204,16 @@ Agent: <工具名> <模型>
 
 | 项 | 值 |
 |---|---|
-| IP | `154.12.60.125`（香港 RainYun） |
-| SSH | `ssh root@154.12.60.125`，端口 22 |
+| IP | `189.105.81.196`（RainYun，**小雨电竞专用**；旧机 `154.12.60.125` 已停用） |
+| SSH | `ssh root@189.105.81.196`，端口 22 |
 | SSH 密码 | 见 `.secrets.local.md`（不入库，向浪颜要） |
 | 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`） |
 | 服务名 | `211-backend`（systemd，开机自启、崩溃重启） |
 | 端口 | 8080 |
-| 后台面板 | `http://154.12.60.125:8080/admin`，管理密码见 `.secrets.local.md` |
-| API 文档 | `http://154.12.60.125:8080/openapi.json` |
-| 图片/模型网关 | `http://154.12.60.125:5486`（同一台机器，别动） |
-| 运营控制台 | `http://154.12.60.125:8081/`，管理密码同 8080；独立服务 `xiaoyu-console`，目录 `/opt/xiaoyu-console`（`app.py`、`static/`、`data/console.db`、`.env`） |
+| 后台面板 | `http://189.105.81.196:8080/admin`，管理密码见 `.secrets.local.md` |
+| API 文档 | `http://189.105.81.196:8080/openapi.json` |
+| 图片/模型网关 | `http://189.105.81.196:5486`（同一台机器，别动） |
+| 运营控制台 | `http://189.105.81.196:8081/`，管理密码同 8080；独立服务 `xiaoyu-console`，目录 `/opt/xiaoyu-console`（`app.py`、`static/`、`data/console.db`、`.env`） |
 | 对象存储 | RainYun 桶 `11123`，公读 `https://11123.cn-nb2.rains3.com`；控制台传的图都在 `xiaoyu/media/` 下 |
 
 ### 控制台（Vue 3 + Arco，8081）
@@ -265,7 +265,7 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 | compileSdk / targetSdk | 37（SDK 包名 `platforms;android-37.0`） |
 | UI | Jetpack Compose + Material3 + Miuix 双渲染 |
 | 导航 | Navigation3（`Routes.kt` / `Navigator.kt`） |
-| 后端地址 | `http://154.12.60.125:8080` |
+| 后端地址 | `http://189.105.81.196:8080` |
 
 ### 盲盒页（1:1 复刻 fk.xiaokwz.top）
 
@@ -364,13 +364,13 @@ gh secret set KEY_PASSWORD -R namikao/xiaoyu-esports
 
 ### 5.3 服务器构建（旧路径，备用）
 
-`154.12.60.125:/opt/build211`（x86_64，JDK 21，SDK 37），脚本 `build-xiaoyu.sh`。仅当 Actions 不可用时用：
+`189.105.81.196:/opt/build211`（x86_64，JDK 21，SDK 37），脚本 `build-xiaoyu.sh`。仅当 Actions 不可用时用：
 
 ```bash
 tar czf - --exclude=./build --exclude=./.gradle --exclude=./app/build . \
-  | sshpass -e ssh root@154.12.60.125 'tar xzf - -C /opt/build211/proj-xiaoyu'
-sshpass -e ssh root@154.12.60.125 'cd /opt/build211 && bash build-xiaoyu.sh'
-scp root@154.12.60.125:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/*.apk dist/
+  | sshpass -e ssh root@189.105.81.196 'tar xzf - -C /opt/build211/proj-xiaoyu'
+sshpass -e ssh root@189.105.81.196 'cd /opt/build211 && bash build-xiaoyu.sh'
+scp root@189.105.81.196:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/*.apk dist/
 ```
 
 日志 `/opt/build211/build<N>.log`，状态 `/tmp/build.status`（`BUILD_RC_0` 成功）。

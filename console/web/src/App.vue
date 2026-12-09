@@ -51,7 +51,7 @@ const router = useRouter()
 
 const isShell = computed(() => route.path !== '/login')
 function goOld() {
-  window.open('http://154.12.60.125:8080/admin', '_blank')
+  window.open('http://189.105.81.196:8080/admin', '_blank')
 }
 
 async function logout() {

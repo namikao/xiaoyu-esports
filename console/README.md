@@ -31,16 +31,16 @@ npm run dev        # 5173，/api 自动代理到 127.0.0.1:8081
 
 ```bash
 cd console/web && npm run build                    # 产物 dist/
-tar czf - -C dist . | ssh root@154.12.60.125 \
+tar czf - -C dist . | ssh root@189.105.81.196 \
   'rm -rf /opt/xiaoyu-console/static/* && tar xzf - -C /opt/xiaoyu-console/static'
-ssh root@154.12.60.125 'systemctl restart xiaoyu-console'
+ssh root@189.105.81.196 'systemctl restart xiaoyu-console'
 ```
 
 后端改动：
 
 ```bash
-scp backend/app.py root@154.12.60.125:/opt/xiaoyu-console/app.py
-ssh root@154.12.60.125 'systemctl restart xiaoyu-console && curl -s localhost:8081/api/v1/health'
+scp backend/app.py root@189.105.81.196:/opt/xiaoyu-console/app.py
+ssh root@189.105.81.196 'systemctl restart xiaoyu-console && curl -s localhost:8081/api/v1/health'
 ```
 
 ## 接口

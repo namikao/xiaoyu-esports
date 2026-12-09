@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * 启动时拉一次 /api/v1/appearance，版本号变了才重新下载图片；没网就用上次缓存，没缓存就用内置。
  */
 object RemoteAssets {
-    private const val API = "http://154.12.60.125:8081/api/v1/appearance?app_name=xiaoyu"
+    private const val API = "http://189.105.81.196:8081/api/v1/appearance?app_name=xiaoyu"
     private const val PREFS = "xiaoyu_remote"
     private const val DIR = "remote"
 

@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object Api {
-    const val BASE = "http://154.12.60.125:8080"
+    const val BASE = "http://189.105.81.196:8080"
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
