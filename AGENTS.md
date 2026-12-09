@@ -439,7 +439,8 @@ rm -f /proc/1/root/data/local/tmp/new.apk
 | `POST /api/v1/lottery/draw` | `{mode:"free"\|"paid"}`，服务端抽（免费盘扣积分，收费盘扣券） |
 | `POST /api/v1/lottery/scratch` | 刮刮乐：每天首次免费（`lottery_scratch_free_daily`），之后扣券；奖品池 `mode='scratch'` |
 | `GET /api/v1/box`、`POST /api/v1/box/open` | 潮玩盲盒：一轮 `lottery_box_size` 盒，服务端预埋奖品；每拆一盒扣 `lottery_box_cost` 张券 |
-| `GET/POST/PUT/DELETE /api/admin/lottery/prizes` | 后台配奖品（权重 / 类型 / 排序） |
+| `GET/POST/PUT/DELETE /api/admin/lottery/prizes` | 后台配奖品（权重 / 类型 / 排序；卡密类奖品用 `pool_name` + `pool_project` 选卡密池） |
+| `GET /api/admin/lottery/pools` | 卡密池列表（`(name, project)` 聚合的 unused / used / total） |
 | `POST /api/admin/lottery/grant` | `{user_id, points, tickets}` 后台发放 |
 | `POST /api/admin/lottery/redeems` | `{kind:"points"\|"tickets", value, count, batch}` 生成一次性兑换码 |
 | `GET /api/admin/lottery/redeems?used=0\|1\|all` | 查兑换码使用情况 |

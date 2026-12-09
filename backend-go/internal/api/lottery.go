@@ -35,6 +35,7 @@ func (s *Server) registerLottery(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/lottery/redeem", s.lotteryUserHandler(s.lotteryRedeem))
 
 	m.HandleFunc("GET /api/admin/lottery/prizes", s.requireAdmin(s.adminLotteryPrizes))
+	m.HandleFunc("GET /api/admin/lottery/pools", s.requireAdmin(s.adminLotteryPools))
 	m.HandleFunc("POST /api/admin/lottery/prizes", s.requireAdmin(s.adminLotteryAddPrize))
 	m.HandleFunc("PUT /api/admin/lottery/prizes/{prize_id}", s.requireAdmin(s.adminLotteryUpdatePrize))
 	m.HandleFunc("DELETE /api/admin/lottery/prizes/{prize_id}", s.requireAdmin(s.adminLotteryDelPrize))
@@ -67,6 +68,12 @@ func (s *Server) lotteryInit() {
 	}
 	s.lotteryEnsureColumn("lottery_prizes", "is_hidden",
 		"ALTER TABLE lottery_prizes ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0")
+	// 卡密池绑定：奖品只记池名 + 项目，卡密内容统一在「卡密管理」导入。
+	// 老奖品这两列为空，继续走下面的 prize_id 绑定。
+	s.lotteryEnsureColumn("lottery_prizes", "pool_name",
+		"ALTER TABLE lottery_prizes ADD COLUMN pool_name TEXT NOT NULL DEFAULT ''")
+	s.lotteryEnsureColumn("lottery_prizes", "pool_project",
+		"ALTER TABLE lottery_prizes ADD COLUMN pool_project TEXT NOT NULL DEFAULT ''")
 	// 卡密自定义：名称 / 项目（分类）/ 备注；抽奖记录里留一份卡密名称。
 	// 老行 name/project 为空，发奖时用奖品名兜底。
 	s.lotteryEnsureColumn("lottery_cards", "name",
@@ -301,25 +308,28 @@ func lotteryStripSpace(s string) string {
 // ---------------------------------------------------------------- 奖品 / 抽奖池
 
 type lotteryPrize struct {
-	ID        int64
-	Mode      string
-	Name      string
-	Kind      string
-	Value     int64
-	Weight    int64
-	Enabled   int64
-	SortOrder int64
-	IsHidden  int64
-	CreatedAt string
-	UpdatedAt string
+	ID          int64
+	Mode        string
+	Name        string
+	Kind        string
+	Value       int64
+	Weight      int64
+	Enabled     int64
+	SortOrder   int64
+	IsHidden    int64
+	CreatedAt   string
+	UpdatedAt   string
+	PoolName    string
+	PoolProject string
 }
 
-const lotteryPrizeCols = `id, mode, name, kind, value, weight, enabled, sort_order, is_hidden, created_at, updated_at`
+const lotteryPrizeCols = `id, mode, name, kind, value, weight, enabled, sort_order, is_hidden, created_at, updated_at, pool_name, pool_project`
 
 func lotteryScanPrize(scan func(...any) error) (lotteryPrize, error) {
 	var p lotteryPrize
 	err := scan(&p.ID, &p.Mode, &p.Name, &p.Kind, &p.Value, &p.Weight,
-		&p.Enabled, &p.SortOrder, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt)
+		&p.Enabled, &p.SortOrder, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt,
+		&p.PoolName, &p.PoolProject)
 	return p, err
 }
 
@@ -411,39 +421,54 @@ type lotteryCard struct {
 	Project string
 }
 
-// lotteryTakeCard 原子取一条未用卡密（Python 最多重试 3 次）。
-// 先取绑定该奖品的，没有再取通用池（prize_id=0，控制台「卡密管理」直接导入的）。
-func lotteryTakeCard(tx *sql.Tx, prizeID, userID int64) (lotteryCard, error) {
-	pools := []int64{prizeID}
-	if prizeID != 0 {
-		pools = append(pools, 0)
-	}
-	for _, pid := range pools {
-		for i := 0; i < 3; i++ {
-			var id int64
-			var c lotteryCard
-			err := tx.QueryRow(
-				`SELECT id, code, name, project FROM lottery_cards WHERE prize_id = ? AND used_by = 0 LIMIT 1`, pid,
-			).Scan(&id, &c.Code, &c.Name, &c.Project)
-			if errors.Is(err, sql.ErrNoRows) {
-				break
-			}
-			if err != nil {
-				return lotteryCard{}, err
-			}
-			res, err := tx.Exec(
-				`UPDATE lottery_cards SET used_by = ?, used_at = ? WHERE id = ? AND used_by = 0`,
-				userID, lotteryNow(), id,
-			)
-			if err != nil {
-				return lotteryCard{}, err
-			}
-			if n, _ := res.RowsAffected(); n == 1 {
-				return c, nil
-			}
+// lotteryTakePool 从指定 (name, project) 池里原子取一条未用卡密。
+func lotteryTakePool(tx *sql.Tx, name, project string, userID int64) (lotteryCard, error) {
+	return lotteryTakeFirst(tx, userID,
+		`SELECT id, code, name, project FROM lottery_cards WHERE name = ? AND project = ? AND used_by = 0 LIMIT 1`,
+		name, project)
+}
+
+// lotteryTakeFirst 取一条未用卡密并标记已用；并发下被抢走就重试（最多 3 次）。
+func lotteryTakeFirst(tx *sql.Tx, userID int64, query string, args ...any) (lotteryCard, error) {
+	for i := 0; i < 3; i++ {
+		var id int64
+		var c lotteryCard
+		err := tx.QueryRow(query, args...).Scan(&id, &c.Code, &c.Name, &c.Project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return lotteryCard{}, nil
+		}
+		if err != nil {
+			return lotteryCard{}, err
+		}
+		res, err := tx.Exec(
+			`UPDATE lottery_cards SET used_by = ?, used_at = ? WHERE id = ? AND used_by = 0`,
+			userID, lotteryNow(), id,
+		)
+		if err != nil {
+			return lotteryCard{}, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			return c, nil
 		}
 	}
 	return lotteryCard{}, nil
+}
+
+// lotteryTakeCard 原子取一条未用卡密：
+//  1. 奖品绑了卡密池（pool_name 非空）→ 只从该池取，不跨池兜底；
+//  2. 否则按老 prize_id 绑定取；
+//  3. 再没有就取通用池（prize_id=0，控制台「卡密管理」里没有池名的老数据）。
+func lotteryTakeCard(tx *sql.Tx, prize lotteryPrize, userID int64) (lotteryCard, error) {
+	if strings.TrimSpace(prize.PoolName) != "" {
+		return lotteryTakePool(tx, prize.PoolName, prize.PoolProject, userID)
+	}
+	c, err := lotteryTakeFirst(tx, userID,
+		`SELECT id, code, name, project FROM lottery_cards WHERE prize_id = ? AND used_by = 0 LIMIT 1`, prize.ID)
+	if err != nil || c.Code != "" || prize.ID == 0 {
+		return c, err
+	}
+	return lotteryTakeFirst(tx, userID,
+		`SELECT id, code, name, project FROM lottery_cards WHERE prize_id = 0 AND used_by = 0 LIMIT 1`)
 }
 
 // lotteryCardName 老卡密没名字时用奖品名兜底。
@@ -674,7 +699,7 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 		}
 		value = picked.Value
 		if kind == "card" {
-			card, err = lotteryTakeCard(tx, picked.ID, u.ID)
+			card, err = lotteryTakeCard(tx, picked, u.ID)
 			if err != nil {
 				return err
 			}
@@ -800,7 +825,7 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 		}
 		value = picked.Value
 		if kind == "card" {
-			card, err = lotteryTakeCard(tx, picked.ID, u.ID)
+			card, err = lotteryTakeCard(tx, picked, u.ID)
 			if err != nil {
 				return err
 			}
@@ -1075,7 +1100,11 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 		}
 		value = slotValue
 		if kind == "card" {
-			card, err = lotteryTakeCard(tx, slotPrizeID, u.ID)
+			var boxPrize lotteryPrize
+			boxPrize.ID = slotPrizeID
+			_ = tx.QueryRow(`SELECT pool_name, pool_project FROM lottery_prizes WHERE id = ?`, slotPrizeID).
+				Scan(&boxPrize.PoolName, &boxPrize.PoolProject)
+			card, err = lotteryTakeCard(tx, boxPrize, u.ID)
 			if err != nil {
 				return err
 			}
@@ -1158,38 +1187,83 @@ func (s *Server) adminLotteryPrizes(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0, len(prizes))
 	for _, p := range prizes {
 		item := map[string]any{
-			"id":         p.ID,
-			"mode":       p.Mode,
-			"name":       p.Name,
-			"kind":       p.Kind,
-			"value":      p.Value,
-			"weight":     p.Weight,
-			"enabled":    p.Enabled,
-			"sort_order": p.SortOrder,
-			"is_hidden":  p.IsHidden,
-			"created_at": p.CreatedAt,
-			"updated_at": p.UpdatedAt,
+			"id":           p.ID,
+			"mode":         p.Mode,
+			"name":         p.Name,
+			"kind":         p.Kind,
+			"value":        p.Value,
+			"weight":       p.Weight,
+			"enabled":      p.Enabled,
+			"sort_order":   p.SortOrder,
+			"is_hidden":    p.IsHidden,
+			"created_at":   p.CreatedAt,
+			"updated_at":   p.UpdatedAt,
+			"pool_name":    p.PoolName,
+			"pool_project": p.PoolProject,
 		}
 		if p.Kind == "card" {
-			item["card_unused"] = s.lotteryCount(s.Store.DB,
-				`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = ? AND used_by = 0`, p.ID)
-			item["card_used"] = s.lotteryCount(s.Store.DB,
-				`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = ? AND used_by != 0`, p.ID)
+			// 绑了池就按池统计，否则按老的 prize_id 统计。
+			if strings.TrimSpace(p.PoolName) != "" {
+				item["card_unused"] = s.lotteryCount(s.Store.DB,
+					`SELECT COUNT(*) FROM lottery_cards WHERE name = ? AND project = ? AND used_by = 0`,
+					p.PoolName, p.PoolProject)
+				item["card_used"] = s.lotteryCount(s.Store.DB,
+					`SELECT COUNT(*) FROM lottery_cards WHERE name = ? AND project = ? AND used_by != 0`,
+					p.PoolName, p.PoolProject)
+			} else {
+				item["card_unused"] = s.lotteryCount(s.Store.DB,
+					`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = ? AND used_by = 0`, p.ID)
+				item["card_used"] = s.lotteryCount(s.Store.DB,
+					`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = ? AND used_by != 0`, p.ID)
+			}
 		}
 		items = append(items, item)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
 }
 
+// adminLotteryPools 列出所有卡密池：(name, project) 聚合的未用 / 已用数量。
+// 没名字的老卡密不算池，只能走 prize_id 绑定。
+func (s *Server) adminLotteryPools(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Store.DB.Query(
+		`SELECT name, project, SUM(used_by = 0) AS unused, SUM(used_by != 0) AS used` +
+			` FROM lottery_cards WHERE name != '' GROUP BY name, project ORDER BY name, project`)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取卡密池失败")
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0, 16)
+	for rows.Next() {
+		var name, project string
+		var unused, used int64
+		if err := rows.Scan(&name, &project, &unused, &used); err != nil {
+			fail(w, http.StatusInternalServerError, "读取卡密池失败")
+			return
+		}
+		items = append(items, map[string]any{
+			"name": name, "project": project,
+			"unused": unused, "used": used, "total": unused + used,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		fail(w, http.StatusInternalServerError, "读取卡密池失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
 type lotteryPrizeIn struct {
-	Mode      string          `json:"mode"`
-	Name      string          `json:"name"`
-	Kind      string          `json:"kind"`
-	Value     int64           `json:"value"`
-	Weight    int64           `json:"weight"`
-	Enabled   lotteryFlexBool `json:"enabled"`
-	SortOrder int64           `json:"sort_order"`
-	IsHidden  int64           `json:"is_hidden"`
+	Mode        string          `json:"mode"`
+	Name        string          `json:"name"`
+	Kind        string          `json:"kind"`
+	Value       int64           `json:"value"`
+	Weight      int64           `json:"weight"`
+	Enabled     lotteryFlexBool `json:"enabled"`
+	SortOrder   int64           `json:"sort_order"`
+	IsHidden    int64           `json:"is_hidden"`
+	PoolName    string          `json:"pool_name"`
+	PoolProject string          `json:"pool_project"`
 }
 
 // lotteryDecodePrizeIn 与 pydantic 的 PrizeIn 默认值/范围对齐。
@@ -1203,6 +1277,9 @@ func lotteryDecodePrizeIn(r *http.Request) (lotteryPrizeIn, error) {
 	}
 	if len([]rune(in.Mode)) > 8 || len([]rune(in.Kind)) > 16 {
 		return in, lotteryErrorf(http.StatusBadRequest, "参数不合法")
+	}
+	if len([]rune(strings.TrimSpace(in.PoolName))) > 40 || len([]rune(strings.TrimSpace(in.PoolProject))) > 40 {
+		return in, lotteryErrorf(http.StatusBadRequest, "卡密池名称/项目最长 40 字")
 	}
 	if in.Value < 0 || in.Value > 1_000_000 || in.Weight < 1 || in.Weight > 1_000_000 ||
 		in.SortOrder < 0 || in.SortOrder > 99_999 || in.IsHidden < 0 || in.IsHidden > 1 {
@@ -1226,9 +1303,10 @@ func (s *Server) adminLotteryAddPrize(w http.ResponseWriter, r *http.Request) {
 		enabled = 1
 	}
 	res, err := s.Store.DB.Exec(
-		`INSERT INTO lottery_prizes(mode, name, kind, value, weight, enabled, sort_order, is_hidden, created_at, updated_at)`+
-			` VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		in.Mode, strings.TrimSpace(in.Name), in.Kind, in.Value, in.Weight, enabled, in.SortOrder, in.IsHidden, t, t,
+		`INSERT INTO lottery_prizes(mode, name, kind, value, weight, enabled, sort_order, is_hidden,`+
+			` pool_name, pool_project, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		in.Mode, strings.TrimSpace(in.Name), in.Kind, in.Value, in.Weight, enabled, in.SortOrder, in.IsHidden,
+		strings.TrimSpace(in.PoolName), strings.TrimSpace(in.PoolProject), t, t,
 	)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "保存失败")
@@ -1255,9 +1333,10 @@ func (s *Server) adminLotteryUpdatePrize(w http.ResponseWriter, r *http.Request)
 	// 注意：Python 的更新接口不校验 mode 取值范围。
 	res, err := s.Store.DB.Exec(
 		`UPDATE lottery_prizes SET mode=?, name=?, kind=?, value=?, weight=?, enabled=?, sort_order=?,`+
-			` is_hidden=?, updated_at=? WHERE id=?`,
+			` is_hidden=?, pool_name=?, pool_project=?, updated_at=? WHERE id=?`,
 		in.Mode, strings.TrimSpace(in.Name), in.Kind, in.Value, in.Weight, enabled,
-		in.SortOrder, in.IsHidden, lotteryNow(), prizeID,
+		in.SortOrder, in.IsHidden, strings.TrimSpace(in.PoolName), strings.TrimSpace(in.PoolProject),
+		lotteryNow(), prizeID,
 	)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "保存失败")
