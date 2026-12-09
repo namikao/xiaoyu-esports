@@ -357,7 +357,6 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         }
         }
       }
-        val tabPresses = remember { List(Tab.entries.size) { mutableStateOf(false) } }
         FloatingBottomBar(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -370,15 +369,6 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         ) {
             Tab.entries.forEach { t ->
                 val selected = tab == t
-                // 按压状态提到 MainTabs 作用域：FloatingBottomBar 会把 content 组合两遍（可见行 + 采样用 alpha=0 行），
-                // 触摸实际落在采样行上，只有共享状态才能让可见行跟着缩
-                val press = tabPresses[t.ordinal]
-                // 按压缩到 0.94 再弹簧回弹（只观察手势、不消费事件，点击仍归 FloatingBottomBarItem）
-                val pressScale by animateFloatAsState(
-                    targetValue = if (press.value) 0.94f else 1f,
-                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-                    label = "tabPress",
-                )
                 // 选中项图标轻微放大 + 上移
                 val selProgress by animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
@@ -390,20 +380,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                     modifier = Modifier.defaultMinSize(minWidth = 76.dp),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    press.value = true
-                                    waitForUpOrCancellation()
-                                    press.value = false
-                                }
-                            }
-                            .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
-                            },
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
