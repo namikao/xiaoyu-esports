@@ -188,7 +188,7 @@ Agent: <工具名> <模型>
 4. 改完先汇报：改了哪些文件、为什么、怎么验证、遗留问题；汇报完立即 commit 并 push 到我自己的分支（一个需求一个提交）。
 ```
 
-### 2.10 版本号与发版（唯一真相，防止两个人改错版本）
+### 2.9 版本号与发版（唯一真相，防止两个人改错版本）
 
 - 版本号**只写在根 `build.gradle.kts`** 的 `managerVersionCode`（整数，每次 +1）和 `managerVersionName`。其他地方一律不写版本号。
 - **谁都不许在自己的功能分支里顺手改版本号。** 版本号改动单独一个提交、单独一个 PR：`chore(build): 版本号升到 X / Y`。
@@ -202,7 +202,19 @@ Agent: <工具名> <模型>
 - 线上版本比仓库新时（曾经出现过 1.0.2 在线上、仓库还停在 1.0.1）：**先把线上那版的源码补进仓库并合并，再改版本号**。只改数字不补代码 = 下一版把功能改没。
 - 版本号对不上时，以**仓库 `main` 的 `build.gradle.kts`** 为准去查，不要看 APK 文件名猜。
 
-### 2.9 新成员上手（朋友第一次用）
+### 2.10 服务器端强制（不靠自觉）
+
+这些不是口头约定，GitHub 会直接拦：
+
+| 机制 | 拦什么 |
+|---|---|
+| `main` 分支保护 | 不能直推 `main`；必须 PR + 1 个 approving review；`apk`、`version-guard` 两个检查必须绿；禁止 force push / 删分支 |
+| **strict（必须基于最新 main）** | 你的分支只要落后 `main`，**合不进去**，GitHub 会要求先 rebase —— 这就是「一个领先一个落后」的解药 |
+| `apk` 检查 | 每个 PR 必须 `assembleDebug` 编译通过 |
+| `version-guard` 检查 | PR 改了版本号，必须**正好等于 `main + 1`**，且 `build.gradle.kts` **只能改版本那两行**；跳号、倒退、撞号、夹带别的改动直接红 |
+
+管理员（浪颜）可以绕过这些（`enforce_admins=false`），但朋友不行，`@gucinb` 的 PR 一律走完整检查。
+### 2.11 新成员上手（朋友第一次用）
 
 1. 接受 GitHub 邀请（Write 权限），`git clone https://github.com/namikao/xiaoyu-esports.git`
 2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0。**两个人的开发机都是手机**：gucinb 的手机能本地 `./gradlew` 编译；浪颜的手机编译不了，以 GitHub Actions 的结果为准（见第五节）
