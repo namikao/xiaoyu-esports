@@ -293,19 +293,19 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 | 导航 | Navigation3（`Routes.kt` / `Navigator.kt`） |
 | 后端地址 | `http://189.105.81.196:8080` |
 
-### 盲盒页（1:1 复刻 fk.xiaokwz.top）
+### 盲盒页
 
-样式基准是手机浏览器打开 <https://fk.xiaokwz.top/lottery/a/14> 的 3D 版（无 WebGL 时原站会退化成 CSS 版，贴图相同）。
-贴图已下载到 `app/src/main/assets/box/`：`box-wrap.webp`、`box-lid.webp`、`box-inside.webp`、`sky.webp`。
-`BoxScreen.kt` 里的 `BoxImage` 按原站 3D 盒子的透视画法合成（顶面 / 右侧面 / 正面 / 掀开的盖子），
-页面布局、玻璃层板、白色信息卡也都在同一个文件。要再改盲盒样式，先对照手机端原站截图，别把手绘 Canvas 版本加回来。
+外壳已重构为深色玻璃（`BoxScreen.kt`：深色 sky 底图 + 玻璃层板 + 玻璃信息卡），
+仅有盒子贴图保留原站素材：`app/src/main/assets/box/` 里的 `box-wrap.webp`、`box-lid.webp`、
+`box-inside.webp`、`sky.webp`，`BoxImage` 仍按原站 3D 盒子的透视画法合成（顶面 / 右侧面 / 正面 / 掀开的盖子）。
+样式基准见 <https://fk.xiaokwz.top/lottery/a/14>，但别把浅色卡面加回来。
 
-### 刮刮乐页（1:1 复刻 fk.xiaokwz.top）
+### 刮刮乐页
 
-样式基准是手机浏览器打开 <https://fk.xiaokwz.top/lottery/a/1>。金框贴图是
-`app/src/main/assets/box/scratch-card.webp`，银色涂层是 `scratch-foil.webp`；页面、刮开逻辑、
-“可能中奖”列表都在 `ScratchScreen.kt`。奖品池由后端 `/api/v1/lottery` 的 `scratch.items` 返回。
-刮开阈值 55%，涂层用 Compose `BlendMode.Clear` 擦除；不要再改回旧的深色卡面。
+外壳已重构为深色玻璃（`ScratchScreen.kt`），仅有卡面贴图保留原站素材：金框
+`app/src/main/assets/box/scratch-card.webp`，银色涂层 `scratch-foil.webp`；刮开逻辑、
+“可能中奖”列表都在同一个文件。奖品池由后端 `/api/v1/lottery` 的 `scratch.items` 返回。
+刮开阈值 55%，涂层用 Compose `BlendMode.Clear` 擦除；卡面里仍是浅色（原站配色），页面外壳不要改回浅色。
 
 ### 后端文件结构（仓库 `backend/`，详见 backend/README.md）
 
@@ -332,7 +332,7 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 ### 兑换码
 
 - 控制台侧边栏「兑换码」页（`/redeems`）生成一次性积分 / 抽奖券卡密，并可查未用 / 已用记录。
-- App 客服右上角三点菜单「潮玩盲盒」下面新增「兑换码」，独立浮层输入卡密；不再放在转盘页里。
+- App 首页「福利中心」四宫格（转盘 / 刮刮乐 / 盲盒 / 兑换码）各自开整屏浮层；客服页只留「查排名」入口。
 - 后端接口见第六节 `lottery/redeems`，卡密一次性、核销后立即到账。
 
 ### 客服聊天（已读回执 + 对象存储归档）
