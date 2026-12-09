@@ -1179,18 +1179,24 @@ private fun ChatScaffold(
         }
 
         menuFor?.let { m ->
-            ChatActionMenu(
-                mine = m.sender == mySender,
-                onCopy = {
-                    copyText(ctx, m.body.ifBlank { m.mediaUrl })
-                    menuFor = null
-                },
-                onRevoke = {
-                    menuFor = null
-                    onRevoke(m)
-                },
-                onDismiss = { menuFor = null },
-            )
+            val image = m.kind == "image" && m.mediaUrl.isNotBlank()
+            // 已撤回的消息不弹菜单（数据刷新晚一拍时兜底）
+            if (m.id !in revoked && m.kind != "revoked") {
+                ChatActionMenu(
+                    image = image,
+                    mine = m.sender == mySender,
+                    onCopy = {
+                        copyText(ctx, m.body.ifBlank { m.mediaUrl })
+                        menuFor = null
+                    },
+                    onSave = { saveImageToGallery(ctx, m.mediaUrl) },
+                    onRevoke = {
+                        menuFor = null
+                        onRevoke(m)
+                    },
+                    onDismiss = { menuFor = null },
+                )
+            }
         }
         viewerUrl?.let { ChatImageDialog(it) { viewerUrl = null } }
     }

@@ -219,6 +219,16 @@ object Api {
         )
     }
 
+    // ---------------------------------------------------------------- 在线心跳
+    /** 前台心跳：只在 App 打开时调用；offline=true 表示切到后台，立即下线。 */
+    suspend fun presence(token: String, offline: Boolean = false) {
+        exec(
+            Request.Builder().url("$BASE/api/v1/presence" + if (offline) "?offline=1" else "")
+                .post("".toRequestBody(jsonType))
+                .apply { header("Authorization", "Bearer $token") }.build()
+        )
+    }
+
     // ---------------------------------------------------------------- 抽奖
     suspend fun lottery(token: String): LotteryInfo {
         val o = runCatching { JSONObject(exec(get("/api/v1/lottery", token))) }.getOrDefault(JSONObject())

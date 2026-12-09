@@ -16,19 +16,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.LinearProgressIndicator
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
@@ -101,7 +102,6 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
@@ -141,14 +141,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.State
+import androidx.compose.ui.draw.blur
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBar
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBarItem
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import com.example.kernelsustyleuikit.ui.component.material.SegmentedColumn
-import com.example.kernelsustyleuikit.ui.component.material.SegmentedListItem
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kernelsustyleuikit.BuildConfig
@@ -298,13 +299,6 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         ShopTab(visible = tab == Tab.Shop, onExitShop = { selectTab(Tab.Home) })
         if (tab != Tab.Shop) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            AnimatedVisibility(
-                visible = session == null && tab == Tab.Settings,
-                enter = fadeIn(tween(200)) + expandVertically(tween(240)),
-                exit = fadeOut(tween(160)) + shrinkVertically(tween(200)),
-            ) {
-                GuestBanner(backdrop = bgBackdrop, onLogin = onLoginRequest)
-            }
             Box(Modifier.weight(1f).padding(bottom = 86.dp)) {
                 val animMode = tabAnim
                 AnimatedContent(
@@ -312,16 +306,28 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (animMode == "fade") {
-                            (fadeIn(tween(200)) + scaleIn(initialScale = 0.98f, animationSpec = tween(200)))
-                                .togetherWith(fadeOut(tween(150)))
+                            // 淡入也带缩放：0.9 → 1，弹簧允许一点过冲，不再直线淡入
+                            (
+                                fadeIn(spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow)) +
+                                    scaleIn(
+                                        initialScale = 0.9f,
+                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+                                    )
+                                ).togetherWith(
+                                fadeOut(tween(160)) + scaleOut(targetScale = 1.02f, animationSpec = tween(160)),
+                            )
                         } else {
-                            // 序号大的 tab 从右侧进，序号小的从左侧进
+                            // 序号大的 tab 从右侧进，序号小的从左侧进；进出都用弹簧，出场不加阻尼免得抖
                             val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
                             (
-                                slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it * dir } +
-                                    fadeIn(tween(200))
+                                slideInHorizontally(
+                                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                                ) { it * dir } +
+                                    fadeIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
                                 ).togetherWith(
-                                slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it * dir },
+                                slideOutHorizontally(
+                                    animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
+                                ) { -it * dir } + fadeOut(tween(140)),
                             )
                         }
                     },
@@ -339,17 +345,26 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                         Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest, backdrop = bgBackdrop)
                         Tab.Settings -> {
                             val s = session
-                            if (s == null) GuestSettings(backdrop = bgBackdrop, onLogin = onLoginRequest)
-                            else SettingsTab(
-                                backdrop = bgBackdrop,
-                                session = s,
-                                onLogout = onLogout,
-                                tabAnim = tabAnim,
-                                onTabAnimChange = { v ->
-                                    tabAnim = v
-                                    uiPrefs.edit().putString(KEY_TAB_ANIM, v).apply()
-                                },
-                            )
+                            val changeAnim: (String) -> Unit = { v ->
+                                tabAnim = v
+                                uiPrefs.edit().putString(KEY_TAB_ANIM, v).apply()
+                            }
+                            if (s == null) {
+                                GuestSettings(
+                                    backdrop = bgBackdrop,
+                                    onLogin = onLoginRequest,
+                                    tabAnim = tabAnim,
+                                    onTabAnimChange = changeAnim,
+                                )
+                            } else {
+                                SettingsTab(
+                                    backdrop = bgBackdrop,
+                                    session = s,
+                                    onLogout = onLogout,
+                                    tabAnim = tabAnim,
+                                    onTabAnimChange = changeAnim,
+                                )
+                            }
                         }
                     }
                 }
@@ -489,23 +504,436 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
     }
 }
 
+/* ---------- 设置页：统一入场 + 液态玻璃分组 ---------- */
+
+/**
+ * 页面/分组入场进度（0..1）：弹簧 0.68 / Low，允许轻微过冲。
+ * 返回 State，只在绘制阶段读值，动画期间不触发重组。
+ */
 @Composable
-private fun PageHeader(title: String, subtitle: String? = null) {
-    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp)) {
+private fun rememberLiquidEnter(index: Int = 0, step: Long = 50L, maxStagger: Int = 10): State<Float> {
+    val reduce = rememberReduceMotion()
+    val delayMs = index.coerceIn(0, maxStagger) * step
+    val p = remember { Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (reduce) {
+            p.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (delayMs > 0) delay(delayMs)
+        p.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow))
+    }
+    return remember(p) {
+        object : State<Float> {
+            override val value: Float get() = p.value
+        }
+    }
+}
+
+/** 0.9 → 1 缩放 + alpha + rise 位移；比纯 fade 有体积感。 */
+private fun Modifier.liquidEnter(
+    p: State<Float>,
+    rise: Dp = 8.dp,
+    scaleFrom: Float = 0.90f,
+): Modifier = this.graphicsLayer {
+    val v = p.value
+    val a = v.coerceIn(0f, 1f)
+    alpha = a
+    val s = scaleFrom + (1f - scaleFrom) * v
+    scaleX = s
+    scaleY = s
+    translationY = (1f - a) * rise.toPx()
+}
+
+@Composable
+private fun SettingsHeader(subtitle: String) {
+    Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 4.dp)) {
+        Text("设置", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(3.dp))
+        Text(subtitle, color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+    }
+}
+
+/** 一个玻璃分组：标题 + Panel 玻璃卡，整组 50ms stagger 入场。 */
+@Composable
+private fun SettingsGroup(
+    backdrop: Backdrop,
+    title: String,
+    index: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val enter = rememberLiquidEnter(index, step = 50L)
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp).liquidEnter(enter, rise = 14.dp)) {
         Text(
             title,
-            color = Color.White,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = 0.66f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 8.dp, bottom = 7.dp),
         )
-        if (subtitle != null) {
-            Spacer(Modifier.height(4.dp))
+        LiquidGlassColumn(
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth(),
+            style = LiquidGlassStyle.Panel,
+            radius = 26.dp,
+            pad = 0.dp,
+            surfaceAlphaOverride = 0.12f,
+            content = content,
+        )
+    }
+}
+
+/** 组内行：图标玻璃片 + 标题/说明 + 右侧内容，20ms stagger。 */
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    index: Int = 0,
+    iconTint: Color = Color.White.copy(alpha = 0.88f),
+    titleColor: Color = Color.White,
+    floatPhase: State<Float>? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val enter = rememberLiquidEnter(index, step = 20L)
+    val clickMod = if (onClick != null) Modifier.glassClickable { onClick() } else Modifier
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .liquidEnter(enter, rise = 8.dp, scaleFrom = 1f)
+            .then(clickMod)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                // 无限浮动在绘制阶段读值，1dp 幅度，不触发重组
+                .graphicsLayer { translationY = -1.dp.toPx() * (floatPhase?.value ?: 0f) }
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f)),
+                    ),
+                )
+                .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = titleColor, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    Box(
+        Modifier
+            .padding(start = 64.dp, end = 16.dp)
+            .fillMaxWidth()
+            .height(0.6.dp)
+            .background(Color.White.copy(alpha = 0.07f)),
+    )
+}
+
+/** 账号卡：玻璃头像圆 + 昵称/邮箱 + 描边玻璃按钮（退出登录 / 去登录）。 */
+@Composable
+private fun SettingsAccountCard(
+    backdrop: Backdrop,
+    nick: String,
+    mail: String,
+    initial: String?,
+    actionLabel: String,
+    actionIcon: ImageVector,
+    accent: Color,
+    index: Int,
+    onAction: () -> Unit,
+) {
+    val enter = rememberLiquidEnter(index, step = 50L)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp).liquidEnter(enter, rise = 14.dp)) {
+        LiquidGlassColumn(
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth(),
+            style = LiquidGlassStyle.Panel,
+            radius = 26.dp,
+            pad = 16.dp,
+            surfaceAlphaOverride = 0.12f,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.06f)),
+                            ),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (initial == null) {
+                        Icon(
+                            Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    } else {
+                        Text(initial, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        nick,
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        mail,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accent.copy(alpha = 0.12f))
+                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .glassClickable { onAction() },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(actionIcon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(actionLabel, color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+/** 「滑动」预览：三行文字向右滑，右侧箭头。选中时整体滑动 + 首行提亮。 */
+@Composable
+private fun SlideAnimPreview(active: Boolean) {
+    val p by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+        label = "slidePreview",
+    )
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .align(Alignment.CenterStart)
+                .padding(end = 30.dp)
+                .graphicsLayer { translationX = -7.dp.toPx() * (1f - p) },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(1f, 0.74f, 0.48f).forEachIndexed { i, w ->
+                Box(
+                    Modifier
+                        .fillMaxWidth(w)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = if (i == 0) 0.34f + 0.26f * p else 0.24f)),
+                )
+            }
+        }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = AnnounceAccent.copy(alpha = 0.45f + 0.5f * p),
+            modifier = Modifier.align(Alignment.CenterEnd).size(18.dp),
+        )
+    }
+}
+
+/** 「淡入」预览：小方块 0.72 → 1 缩放弹开。 */
+@Composable
+private fun FadeAnimPreview(active: Boolean) {
+    val p by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+        label = "fadePreview",
+    )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .graphicsLayer {
+                    val s = lerp(0.72f, 1f, p)
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f)),
+                    ),
+                )
+                .border(
+                    0.8.dp,
+                    AnnounceAccent.copy(alpha = lerp(0.2f, 0.8f, p)),
+                    RoundedCornerShape(9.dp),
+                ),
+        )
+    }
+}
+
+/** 选项卡切换动画：两块可视化预览，选中块 1.0 → 1.04 回弹 + 高亮描边。 */
+@Composable
+private fun TabAnimOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    preview: @Composable (Boolean) -> Unit,
+) {
+    val p by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+        label = "tabAnimOption",
+    )
+    val shape = RoundedCornerShape(18.dp)
+    val t = p.coerceIn(0f, 1f)
+    Box(
+        modifier
+            .graphicsLayer {
+                val s = 1f + 0.04f * p
+                scaleX = s
+                scaleY = s
+            }
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.10f + 0.08f * t),
+                        Color.White.copy(alpha = 0.03f),
+                    ),
+                ),
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        AnnounceAccent.copy(alpha = 0.16f + 0.6f * t),
+                        Color.White.copy(alpha = 0.10f + 0.22f * t),
+                    ),
+                ),
+                shape,
+            )
+            .glassClickable { onClick() }
+            .padding(12.dp),
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(54.dp)) { preview(selected) }
+            Spacer(Modifier.height(8.dp))
             Text(
-                subtitle,
-                color = Color.White.copy(alpha = 0.55f),
-                style = MaterialTheme.typography.bodyMedium,
+                label,
+                color = Color.White.copy(alpha = 0.62f + 0.38f * t),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
+    }
+}
+
+@Composable
+private fun AppearanceGroup(
+    backdrop: Backdrop,
+    index: Int,
+    tabAnim: String,
+    onTabAnimChange: (String) -> Unit,
+) {
+    SettingsGroup(backdrop, "外观设置", index) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
+            Text("选项卡切换动画", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Text("切换底栏页面时的过渡效果", color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TabAnimOption(
+                label = "滑动",
+                selected = tabAnim != "fade",
+                onClick = { onTabAnimChange("slide") },
+                modifier = Modifier.weight(1f),
+            ) { active -> SlideAnimPreview(active) }
+            TabAnimOption(
+                label = "淡入",
+                selected = tabAnim == "fade",
+                onClick = { onTabAnimChange("fade") },
+                modifier = Modifier.weight(1f),
+            ) { active -> FadeAnimPreview(active) }
+        }
+    }
+}
+
+/** 关于：状态 + 版本，行图标 1dp 轻浮动（整页只开一个无限动画，绘制阶段读值）。 */
+@Composable
+private fun AboutGroup(backdrop: Backdrop, index: Int, online: Boolean?, float: State<Float>) {
+    SettingsGroup(backdrop, "关于", index) {
+        SettingsRow(
+            icon = if (online == true) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+            title = "服务器状态",
+            subtitle = when (online) {
+                true -> "已连接 · 服务正常"
+                false -> "连不上服务器，稍后再试"
+                null -> "正在检查…"
+            },
+            index = 0,
+            iconTint = if (online == true) Good else Danger,
+            floatPhase = float,
+        )
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.Info,
+            title = "版本",
+            subtitle = "小雨电竞 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            index = 1,
+            floatPhase = float,
+        )
+    }
+}
+
+/** 个性化分组（壁纸）沿用 WallpaperSettings.kt，外面补一层 stagger。 */
+@Composable
+private fun WallpaperGroup(backdrop: Backdrop, index: Int) {
+    val enter = rememberLiquidEnter(index, step = 50L)
+    Box(Modifier.fillMaxWidth().liquidEnter(enter, rise = 14.dp)) {
+        WallpaperPersonalizationSection(backdrop = backdrop)
     }
 }
 
@@ -541,6 +969,8 @@ private fun HomeTab(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "announceCardPress",
     )
+    // 公告横幅入场：0.9 → 1 缩放 + 8dp 上移 + alpha，弹簧轻过冲
+    val enter = rememberLiquidEnter(0, step = 0L)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
         Spacer(Modifier.height(18.dp))
         FanshuiPanel(
@@ -548,6 +978,7 @@ private fun HomeTab(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
                 .fillMaxWidth()
+                .liquidEnter(enter, rise = 8.dp)
                 .graphicsLayer {
                     scaleX = cardScale
                     scaleY = cardScale
@@ -781,242 +1212,81 @@ private fun SettingsTab(
     var online by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { online = Api.health() }
     val nick = session.nick.ifBlank { session.email.substringBefore("@") }
-    val colors = glassItemColors()
+    // 关于行图标浮动：整页只开一个无限动画
+    val float = rememberInfiniteTransition(label = "settingsFloat").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "settingsFloatValue",
+    )
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("设置")
-        GlassSettingsGroup(
+        SettingsHeader("账号、外观与关于")
+        SettingsAccountCard(
             backdrop = backdrop,
-            title = "账号",
-            content = listOf(
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        headlineContent = {
-                            Text(nick, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text(session.email, color = Color.White.copy(alpha = 0.55f))
-                        },
-                        leadingContent = {
-                            Icon(Icons.Rounded.Person, null, tint = Color.White.copy(alpha = 0.85f))
-                        },
-                    )
-                },
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        onClick = onLogout,
-                        headlineContent = { Text("退出登录", color = Danger) },
-                        supportingContent = {
-                            Text("退出后大厅依旧可以逛", color = Color.White.copy(alpha = 0.55f))
-                        },
-                        leadingContent = { Icon(Icons.Rounded.Logout, null, tint = Danger) },
-                    )
-                },
-            ),
+            nick = nick,
+            mail = session.email,
+            initial = nick.take(1).ifBlank { null },
+            actionLabel = "退出登录",
+            actionIcon = Icons.Rounded.Logout,
+            accent = Danger,
+            index = 0,
+            onAction = onLogout,
         )
-        WallpaperPersonalizationSection(backdrop = backdrop)
-        GlassSettingsGroup(
+        WallpaperGroup(backdrop = backdrop, index = 1)
+        AppearanceGroup(
             backdrop = backdrop,
-            title = "外观设置",
-            content = listOf(
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        onClick = { onTabAnimChange(if (tabAnim == "slide") "fade" else "slide") },
-                        headlineContent = {
-                            Text("选项卡切换动画", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text("点击切换：滑动 / 淡入", color = Color.White.copy(alpha = 0.55f))
-                        },
-                        leadingContent = {
-                            Icon(Icons.Rounded.Palette, null, tint = Color.White.copy(alpha = 0.85f))
-                        },
-                        trailingContent = {
-                            Text(
-                                if (tabAnim == "slide") "滑动" else "淡入",
-                                color = AnnounceAccent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        },
-                    )
-                },
-            ),
+            index = 2,
+            tabAnim = tabAnim,
+            onTabAnimChange = onTabAnimChange,
         )
-        GlassSettingsGroup(
-            backdrop = backdrop,
-            title = "关于",
-            content = listOf(
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        headlineContent = {
-                            Text("服务器状态", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text(
-                                when (online) {
-                                    true -> "已连接 · 服务正常"
-                                    false -> "连不上服务器，稍后再试"
-                                    null -> "正在检查…"
-                                },
-                                color = Color.White.copy(alpha = 0.55f),
-                            )
-                        },
-                        leadingContent = {
-                            Icon(
-                                if (online == true) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                null,
-                                tint = if (online == true) Good else Danger,
-                            )
-                        },
-                    )
-                },
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        headlineContent = {
-                            Text("版本", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text(
-                                "小雨电竞 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                color = Color.White.copy(alpha = 0.55f),
-                            )
-                        },
-                        leadingContent = {
-                            Icon(Icons.Rounded.Info, null, tint = Color.White.copy(alpha = 0.85f))
-                        },
-                    )
-                },
-            ),
-        )
+        AboutGroup(backdrop = backdrop, index = 3, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun GuestBanner(backdrop: Backdrop, onLogin: () -> Unit) {
-    LiquidPanel(
-        backdrop = backdrop,
-        radius = 26.dp,
-        pad = 13.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(Good))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("尚未登录", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "登录后私信客服、领购卡福利",
-                    color = Color.White.copy(alpha = 0.55f),
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Good.copy(alpha = 0.14f))
-                    .border(1.dp, Good.copy(alpha = 0.55f), RoundedCornerShape(15.dp))
-                    .clickable { onLogin() }
-                    .padding(horizontal = 15.dp, vertical = 8.dp)
-            ) {
-                Text("去登录", color = Good, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun GuestSettings(backdrop: Backdrop, onLogin: () -> Unit) {
+private fun GuestSettings(
+    backdrop: Backdrop,
+    onLogin: () -> Unit,
+    tabAnim: String,
+    onTabAnimChange: (String) -> Unit,
+) {
     var online by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { online = Api.health() }
-    val colors = glassItemColors()
+    val float = rememberInfiniteTransition(label = "settingsFloatGuest").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "settingsFloatGuestValue",
+    )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader("设置")
-        GlassSettingsGroup(
+        SettingsHeader("账号、外观与关于")
+        SettingsAccountCard(
             backdrop = backdrop,
-            title = "账号",
-            content = listOf(
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        onClick = onLogin,
-                        headlineContent = {
-                            Text("登录 / 注册", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text("QQ 邮箱一键登录，自动带出头像", color = Color.White.copy(alpha = 0.55f))
-                        },
-                        leadingContent = {
-                            Icon(Icons.Rounded.Person, null, tint = Color.White.copy(alpha = 0.85f))
-                        },
-                        trailingContent = {
-                            Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = 0.55f))
-                        },
-                    )
-                },
-            ),
+            nick = "未登录",
+            mail = "登录后同步头像与私信",
+            initial = null,
+            actionLabel = "登录 / 注册",
+            actionIcon = Icons.Rounded.Person,
+            accent = Good,
+            index = 0,
+            onAction = onLogin,
         )
-        WallpaperPersonalizationSection(backdrop = backdrop)
-        GlassSettingsGroup(
+        WallpaperGroup(backdrop = backdrop, index = 1)
+        AppearanceGroup(
             backdrop = backdrop,
-            title = "关于",
-            content = listOf(
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        headlineContent = {
-                            Text("服务器状态", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text(
-                                when (online) {
-                                    true -> "已连接 · 服务正常"
-                                    false -> "连不上服务器，稍后再试"
-                                    null -> "正在检查…"
-                                },
-                                color = Color.White.copy(alpha = 0.55f),
-                            )
-                        },
-                        leadingContent = {
-                            Icon(
-                                if (online == true) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                null,
-                                tint = if (online == true) Good else Danger,
-                            )
-                        },
-                    )
-                },
-                {
-                    SegmentedListItem(
-                        colors = colors,
-                        headlineContent = {
-                            Text("版本", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        },
-                        supportingContent = {
-                            Text(
-                                "小雨电竞 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                color = Color.White.copy(alpha = 0.55f),
-                            )
-                        },
-                        leadingContent = {
-                            Icon(Icons.Rounded.Info, null, tint = Color.White.copy(alpha = 0.85f))
-                        },
-                    )
-                },
-            ),
+            index = 2,
+            tabAnim = tabAnim,
+            onTabAnimChange = onTabAnimChange,
         )
+        AboutGroup(backdrop = backdrop, index = 3, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1028,10 +1298,11 @@ private fun AnnounceSheet(
     backdrop: Backdrop,
     onDismiss: () -> Unit,
 ) {
-    // 液态玻璃公告：遮罩淡入 → 卡片非等比弹开（1 → 0.72 阻尼弹簧）→ 头/文/按钮 30ms 错落淡入上移
+    // 液态玻璃公告：遮罩淡入 → 卡片被「挤开再回弹」（非等比 + 8dp 模糊消退）→ 头/文/按钮 40ms 错落
     var render by remember { mutableStateOf(false) }
     val scrim = remember { Animatable(0f) }
-    val pop = remember { Animatable(0f) }
+    val pop = remember { Animatable(0f) }   // 0=最小最糊，1=展开（弹簧过冲会略大于 1）
+    val cardAlpha = remember { Animatable(0f) }
     val header = remember { Animatable(0f) }
     val body = remember { Animatable(0f) }
     val action = remember { Animatable(0f) }
@@ -1041,29 +1312,27 @@ private fun AnnounceSheet(
             render = true
             scrim.snapTo(0f)
             pop.snapTo(0f)
+            cardAlpha.snapTo(0f)
             header.snapTo(0f)
             body.snapTo(0f)
             action.snapTo(0f)
-            launch { scrim.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
-            launch {
-                pop.animateTo(
-                    1f,
-                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
-                )
-            }
-            delay(30)
-            launch { header.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
-            delay(30)
-            launch { body.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
-            delay(30)
-            launch { action.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+            launch { scrim.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
+            launch { cardAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
+            launch { pop.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)) }
+            delay(40)
+            launch { header.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+            delay(40)
+            launch { body.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+            delay(40)
+            launch { action.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow)) }
         } else if (render) {
-            // 反向：按钮先收，再正文、标题，最后卡片合上
-            action.animateTo(0f, tween(80, easing = FastOutSlowInEasing))
-            body.animateTo(0f, tween(90, easing = FastOutSlowInEasing))
-            header.animateTo(0f, tween(90, easing = FastOutSlowInEasing))
-            launch { scrim.animateTo(0f, tween(190, easing = FastOutSlowInEasing)) }
-            pop.animateTo(0f, tween(170, easing = FastOutSlowInEasing))
+            // 反向：按钮先收，再正文、标题；卡片先缩回 0.94 并起雾，最后整卡淡出
+            launch { action.animateTo(0f, tween(90, easing = FastOutSlowInEasing)) }
+            launch { body.animateTo(0f, tween(80, easing = FastOutSlowInEasing)) }
+            launch { header.animateTo(0f, tween(80, easing = FastOutSlowInEasing)) }
+            pop.animateTo(0.45f, tween(170, easing = FastOutSlowInEasing))
+            cardAlpha.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
+            launch { scrim.animateTo(0f, tween(200, easing = FastOutSlowInEasing)) }
             render = false
         }
     }
@@ -1081,16 +1350,19 @@ private fun AnnounceSheet(
             ) { onDismiss() },
         contentAlignment = Alignment.Center,
     ) {
+        // 展开进度 → 模糊半径：8dp（糊）→ 0（清）；量化到 0.5dp，少几次逐帧重组
+        val blurDp = (((1f - pop.value.coerceIn(0f, 1f)) * 16f).toInt() / 2f).dp
         LiquidGlassBox(
             backdrop = backdrop,
             modifier = Modifier
                 .padding(horizontal = 22.dp)
                 .fillMaxWidth()
+                .blur(blurDp)
                 .graphicsLayer {
-                    val p = pop.value.coerceIn(0f, 1f)
-                    scaleX = lerp(0.94f, 1f, p)
-                    scaleY = lerp(0.86f, 1f, p)
-                    alpha = p
+                    val p = pop.value
+                    scaleX = lerp(0.78f, 1f, p)
+                    scaleY = lerp(0.88f, 1f, p)
+                    alpha = cardAlpha.value
                 }
                 // 吞掉卡片上的点击，只有遮罩点击才关闭
                 .clickable(
@@ -1099,8 +1371,19 @@ private fun AnnounceSheet(
                 ) { },
             style = LiquidGlassStyle.Panel,
             radius = 28.dp,
-            surfaceAlphaOverride = 0.16f,
+            surfaceAlphaOverride = 0.12f,
         ) {
+            // 顶部高光：白 8% → 透明，叠在玻璃面上、内容之下
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.08f),
+                            0.42f to Color.Transparent,
+                        ),
+                    ),
+            )
             Column(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier
@@ -1193,8 +1476,12 @@ private fun AnnounceSheet(
                     Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            alpha = action.value
-                            translationY = lerp(24f, 0f, action.value)
+                            val a = action.value.coerceIn(0f, 1f)
+                            alpha = a
+                            translationY = lerp(18f, 0f, a)
+                            val s = 0.96f + 0.04f * a
+                            scaleX = s
+                            scaleY = s
                         }
                         .padding(horizontal = 24.dp)
                         .padding(bottom = 20.dp)

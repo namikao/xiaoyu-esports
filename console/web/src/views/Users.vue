@@ -7,22 +7,23 @@
           搜索账号、改昵称 / 积分 / 抽奖券，封禁后无法登录（已登录的令牌同时失效），也可重置密码或删除账号。
         </p>
       </div>
-      <a-space wrap>
+      <div class="tools">
         <a-input
           v-model="q"
+          class="q-input"
           placeholder="搜邮箱 / 昵称"
           allow-clear
-          style="width: 220px"
           @press-enter="search"
           @clear="search"
         />
         <a-button type="primary" :loading="loading" @click="search">搜索</a-button>
         <a-button :loading="loading" @click="load">刷新</a-button>
-      </a-space>
+      </div>
     </div>
 
     <div class="xy-card">
       <a-table
+        v-if="!isMobile"
         :data="rows"
         :loading="loading"
         :pagination="false"
@@ -58,6 +59,15 @@
               </a-space>
             </template>
           </a-table-column>
+          <a-table-column title="在线" :width="80">
+            <template #cell="{ record }">
+              <a-tooltip content="App 打开时每 45 秒上报一次心跳，90 秒内有心跳才算在线">
+                <a-tag :color="record.online ? 'green' : 'gray'" size="small">
+                  {{ record.online ? '在线' : '离线' }}
+                </a-tag>
+              </a-tooltip>
+            </template>
+          </a-table-column>
           <a-table-column title="最后在线" data-index="last_seen" :width="165" />
           <a-table-column title="注册时间" data-index="created_at" :width="165" />
           <a-table-column title="操作" :width="250" fixed="right">
@@ -82,11 +92,64 @@
         </template>
       </a-table>
 
+      <a-spin v-else :loading="loading">
+        <div class="u-list">
+          <div
+            v-for="(record, i) in rows"
+            :key="record.id"
+            class="u-card"
+            :style="{ animationDelay: i * 40 + 'ms' }"
+          >
+            <div class="u-top">
+              <img v-if="record.avatar" :src="record.avatar" class="av" alt="" />
+              <div v-else class="av av-ph">{{ (record.nick || '?').slice(0, 1) }}</div>
+              <div class="u-id">
+                <div class="nick">{{ record.nick }}</div>
+                <div class="u-mail">{{ record.email }}</div>
+              </div>
+              <a-tag size="small" :color="record.online ? 'green' : 'gray'">
+                {{ record.online ? '在线' : '离线' }}
+              </a-tag>
+              <a-tag size="small" :color="record.banned ? 'red' : 'green'">
+                {{ record.banned ? '已封禁' : '正常' }}
+              </a-tag>
+            </div>
+            <div class="u-stats">
+              <div class="u-stat">
+                <span class="u-k">积分</span>
+                <span class="u-val num">{{ record.points }}</span>
+              </div>
+              <div class="u-stat">
+                <span class="u-k">抽奖券</span>
+                <span class="u-val num">{{ record.tickets }}</span>
+              </div>
+            </div>
+            <div class="u-seen">最后在线 · {{ fromNow(record.last_seen) }}</div>
+            <div class="u-acts">
+              <a-button size="mini" @click="openEdit(record)">编辑</a-button>
+              <a-button
+                size="mini"
+                :status="record.banned ? 'success' : 'warning'"
+                :loading="busyId === record.id"
+                @click="toggleBan(record)"
+              >
+                {{ record.banned ? '解封' : '封禁' }}
+              </a-button>
+              <a-button size="mini" @click="openReset(record)">重置密码</a-button>
+              <a-popconfirm content="删除后不可恢复，确定？" @ok="removeUser(record)">
+                <a-button size="mini" status="danger" :loading="busyId === record.id">删除</a-button>
+              </a-popconfirm>
+            </div>
+          </div>
+        </div>
+      </a-spin>
+
       <div class="pager">
         <a-pagination
           v-model:current="page"
           v-model:page-size="pageSize"
           :total="total"
+          :simple="isMobile"
           show-total
           show-jumper
           :page-size-options="[20, 50]"
@@ -96,7 +159,13 @@
       <a-empty v-if="!rows.length && !loading" description="没搜到用户" />
     </div>
 
-    <a-modal v-model:visible="edit.open" title="编辑用户" :ok-loading="saving" @before-ok="saveEdit">
+    <a-modal
+      v-model:visible="edit.open"
+      title="编辑用户"
+      :fullscreen="isMobile"
+      :ok-loading="saving"
+      @before-ok="saveEdit"
+    >
       <a-form :model="edit.form" layout="vertical">
         <a-form-item label="昵称">
           <a-input v-model="edit.form.nick" :max-length="16" show-word-limit placeholder="留空显示邮箱前缀" />
@@ -129,9 +198,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { api } from '../api'
+
+const mq = window.matchMedia('(max-width: 768px)')
+const isMobile = ref(mq.matches)
+const onMq = (e) => (isMobile.value = e.matches)
 
 const rows = ref([])
 const total = ref(0)
@@ -253,7 +326,24 @@ async function removeUser(rec) {
   }
 }
 
-onMounted(load)
+// 后端时间是 "YYYY-MM-DD HH:mm:ss"（CST），Safari 不认空格分隔，换成 T
+function fromNow(s) {
+  if (!s) return '—'
+  const t = new Date(String(s).replace(' ', 'T')).getTime()
+  if (Number.isNaN(t)) return s
+  const sec = Math.max(0, (Date.now() - t) / 1000)
+  if (sec < 60) return '刚刚'
+  if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`
+  if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`
+  if (sec < 86400 * 30) return `${Math.floor(sec / 86400)} 天前`
+  return s
+}
+
+onMounted(() => {
+  mq.addEventListener('change', onMq)
+  load()
+})
+onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
 
 <style scoped>
@@ -298,18 +388,115 @@ onMounted(load)
   margin-top: 14px;
   overflow-x: auto;
 }
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.q-input {
+  width: 220px;
+}
+.u-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.u-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--xy-border);
+  background:
+    linear-gradient(160deg, rgba(46, 107, 255, 0.12), rgba(47, 216, 255, 0.04)),
+    var(--xy-card);
+  animation: u-in 0.32s ease backwards;
+  transition: transform 0.15s ease;
+}
+.u-card:active {
+  transform: scale(0.985);
+}
+@keyframes u-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+.u-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.u-id {
+  flex: 1;
+  min-width: 0;
+}
+.u-mail {
+  color: var(--xy-sub);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.u-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--xy-border);
+  background: rgba(8, 13, 24, 0.55);
+}
+.u-k {
+  color: var(--xy-sub);
+  font-size: 12px;
+}
+.u-val {
+  font-weight: 700;
+  font-size: 16px;
+}
+.u-seen {
+  color: var(--xy-sub);
+  font-size: 12px;
+}
+.u-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.u-acts :deep(.arco-btn) {
+  flex: 1 1 auto;
+}
 @media (max-width: 768px) {
   .head {
     align-items: stretch;
   }
-  .head > .arco-space {
+  .tools {
     width: 100%;
+    flex-wrap: wrap;
   }
-  .head > .arco-space :deep(.arco-input-wrapper) {
+  .q-input {
+    flex: 1 1 100%;
+  }
+  .tools > :deep(.arco-btn) {
     flex: 1;
+  }
+  .xy-card {
+    padding: 12px;
   }
   .pager {
     justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-card {
+    animation: none;
   }
 }
 </style>

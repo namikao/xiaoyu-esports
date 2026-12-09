@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 // 后台用户管理：列表 / 编辑 / 删除 / 重置密码。全部走 requireAdmin。
@@ -48,7 +49,7 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.Store.DB.Query(
-		`SELECT id, email, nick, created_at, last_seen, points, tickets, banned FROM users`+where+
+		`SELECT id, email, nick, created_at, last_seen, last_seen_at, points, tickets, banned FROM users`+where+
 			` ORDER BY id DESC LIMIT ? OFFSET ?`,
 		append(args, limit, offset)...,
 	)
@@ -57,12 +58,14 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []adminUserItem{}
+	now := time.Now().Unix()
 	for rows.Next() {
 		var (
-			it     adminUserItem
-			banned int
+			it       adminUserItem
+			lastSeen int64
+			banned   int
 		)
-		if err := rows.Scan(&it.ID, &it.Email, &it.Nick, &it.CreatedAt, &it.LastSeen,
+		if err := rows.Scan(&it.ID, &it.Email, &it.Nick, &it.CreatedAt, &it.LastSeen, &lastSeen,
 			&it.Points, &it.Tickets, &banned); err != nil {
 			rows.Close()
 			fail(w, http.StatusInternalServerError, "读取用户失败")
@@ -71,24 +74,23 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 		it.Nick = svcNickOrDefault(it.Email, it.Nick)
 		it.Avatar = svcAvatar(it.Email)
 		it.Banned = banned != 0
+		it.Online = onlineAt(lastSeen, now)
 		items = append(items, it)
 	}
 	rows.Close()
 
 	agents := map[int64]struct {
-		online    int
 		sortOrder int64
 	}{}
-	if arows, err := s.Store.DB.Query(`SELECT user_id, online, sort_order FROM service_agents`); err == nil {
+	if arows, err := s.Store.DB.Query(`SELECT user_id, sort_order FROM service_agents`); err == nil {
 		for arows.Next() {
 			var (
 				id int64
 				f  struct {
-					online    int
 					sortOrder int64
 				}
 			)
-			if arows.Scan(&id, &f.online, &f.sortOrder) == nil {
+			if arows.Scan(&id, &f.sortOrder) == nil {
 				agents[id] = f
 			}
 		}
@@ -97,7 +99,6 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		if f, ok := agents[items[i].ID]; ok {
 			items[i].IsAgent = true
-			items[i].Online = f.online != 0
 			items[i].SortOrder = f.sortOrder
 		}
 	}

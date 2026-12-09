@@ -28,6 +28,7 @@ func (s *Server) registerUsers(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/auth/login", s.authLogin)
 	m.HandleFunc("GET /api/v1/auth/me", s.authMe)
 	m.HandleFunc("POST /api/v1/auth/reset_password", s.authResetPassword)
+	m.HandleFunc("POST /api/v1/presence", s.presence)
 }
 
 const (
@@ -198,6 +199,33 @@ func (s *Server) userFromRequest(r *http.Request) (publicUser, bool) {
 	}
 	_, _ = s.Store.DB.Exec(`UPDATE users SET last_seen=? WHERE id=?`, nowISO(), u.ID)
 	return toPublicUser(u.ID, u.Email, u.Nick), true
+}
+
+// presenceOnlineSec 是「在线」判定窗口：App 前台每 45 秒心跳一次，两次没到就算离线。
+const presenceOnlineSec = 90
+
+// onlineAt 判断 last_seen_at（epoch 秒）是否还在线；0 表示 App 已明确上报离线。
+func onlineAt(lastSeenAt, now int64) bool {
+	return lastSeenAt > 0 && now-lastSeenAt < presenceOnlineSec
+}
+
+// presence 是 App 前台心跳：刷新 last_seen_at；切后台时带 ?offline=1 立即标记离线。
+func (s *Server) presence(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.userFromRequest(r)
+	if !ok {
+		fail(w, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	at := time.Now().Unix()
+	offline := r.URL.Query().Get("offline") == "1"
+	if offline {
+		at = 0
+	}
+	if _, err := s.Store.DB.Exec(`UPDATE users SET last_seen_at=? WHERE id=?`, at, u.ID); err != nil {
+		fail(w, http.StatusInternalServerError, "更新在线状态失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "online": !offline})
 }
 
 // ------------------------------- 发信 -------------------------------

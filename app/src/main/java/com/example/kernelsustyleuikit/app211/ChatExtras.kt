@@ -11,11 +11,15 @@ package com.example.kernelsustyleuikit.app211
  *    body 里带 kind="image" + media_url
  */
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.LruCache
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -23,6 +27,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,10 +46,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -56,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,12 +76,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -204,6 +215,41 @@ internal fun copyText(ctx: Context, text: String) {
     cm.setPrimaryClip(android.content.ClipData.newPlainText("客服消息", text))
 }
 
+/** 保存聊天图片到相册并弹结果 Toast；成功返回 true */
+internal suspend fun saveImageToGallery(ctx: Context, url: String): Boolean {
+    val ok = downloadToGallery(ctx, url)
+    Toast.makeText(ctx, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_SHORT).show()
+    return ok
+}
+
+/**
+ * 下载图片并写进相册 Pictures/小雨电竞/。
+ * Android 10+ 走 MediaStore，不需要存储权限；IS_PENDING 保证写入完成前相册看不到半张图。
+ */
+internal suspend fun downloadToGallery(ctx: Context, url: String): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val bytes = fetchBytes(url) ?: return@runCatching false
+        val (mime, ext) = sniffImage(bytes) ?: ("image/jpeg" to "jpg")
+        val resolver = ctx.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "xiaoyu_${System.currentTimeMillis()}.$ext")
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/小雨电竞")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return@runCatching false
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("openOutputStream 返回 null")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null) // 留半张坏图比失败更糟
+            throw e
+        }
+    }.getOrDefault(false)
+}
+
 /** 相册 mime 缺失时按文件头认 png / jpg / webp */
 private fun sniffImage(b: ByteArray): Pair<String, String>? {
     if (b.size < 12) return null
@@ -267,12 +313,14 @@ private fun decodeSampled(bytes: ByteArray, maxPx: Int): Bitmap? {
 
 private fun absoluteUrl(url: String): String = if (url.startsWith("/")) Api.BASE + url else url
 
-private fun fetchBitmap(url: String, maxPx: Int): Bitmap? = runCatching {
+private fun fetchBytes(url: String): ByteArray? = runCatching {
     imageClient.newCall(Request.Builder().url(absoluteUrl(url)).build()).execute().use { r ->
-        if (!r.isSuccessful) return@use null
-        decodeSampled(r.body.bytes(), maxPx)
+        if (r.isSuccessful) r.body.bytes() else null
     }
 }.getOrNull()
+
+private fun fetchBitmap(url: String, maxPx: Int): Bitmap? =
+    fetchBytes(url)?.let { decodeSampled(it, maxPx) }
 
 @Composable
 private fun rememberChatImage(url: String, maxPx: Int): Bitmap? {
@@ -320,17 +368,20 @@ internal fun ChatThumb(url: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 全屏看图：双指缩放 + 拖动 */
+/** 全屏看图：双指缩放 + 拖动；长按弹「保存图片」 */
 @Composable
 internal fun ChatImageDialog(url: String, onDismiss: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var menu by remember { mutableStateOf(false) }
     val bmp = rememberChatImage(url, 1800)
+    val ctx = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 4f)
@@ -368,21 +419,41 @@ internal fun ChatImageDialog(url: String, onDismiss: () -> Unit) {
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(20.dp))
             }
+            if (menu) {
+                ChatActionMenu(
+                    image = true,
+                    mine = false,
+                    onCopy = {},
+                    onSave = { saveImageToGallery(ctx, url) },
+                    onRevoke = {},
+                    onDismiss = { menu = false },
+                )
+            }
         }
     }
 }
 
 /* ---------------------------------------------------------------- 长按菜单 */
 
-/** 玻璃长按菜单：复制 / 撤回（自己的消息才有）/ 取消 */
+/**
+ * 玻璃长按菜单：
+ *  - 文字消息：复制 / 撤回（自己的）/ 取消
+ *  - 图片消息：保存图片 / 撤回（自己的）/ 取消
+ * 保存时行内显示进度，成功后打勾并 300ms 关闭。
+ */
 @Composable
 internal fun ChatActionMenu(
+    image: Boolean,
     mine: Boolean,
     onCopy: () -> Unit,
+    onSave: suspend () -> Boolean,
     onRevoke: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var shown by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shown = true }
     val scale by animateFloatAsState(
         targetValue = if (shown) 1f else 0.9f,
@@ -427,8 +498,36 @@ internal fun ChatActionMenu(
                     ) {},
             )
             Column(Modifier.padding(vertical = 6.dp)) {
-                MenuRow(Icons.Rounded.ContentCopy, "复制", onCopy)
-                if (mine) MenuRow(Icons.Rounded.Undo, "撤回", onRevoke)
+                if (image) {
+                    MenuRow(
+                        icon = if (saved) Icons.Rounded.Check else Icons.Rounded.Save,
+                        label = when {
+                            saved -> "已保存"
+                            saving -> "保存中…"
+                            else -> "保存图片"
+                        },
+                        tint = if (saved) Color(0xFF7CE0A0) else Color.White.copy(alpha = 0.85f),
+                        enabled = !saving && !saved,
+                        busy = saving,
+                    ) {
+                        // 保存中重复点不叠加任务
+                        if (!saving && !saved) {
+                            scope.launch {
+                                saving = true
+                                val ok = onSave()
+                                saving = false
+                                if (ok) {
+                                    saved = true
+                                    delay(300)
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    MenuRow(Icons.Rounded.ContentCopy, "复制") { onCopy() }
+                }
+                if (mine) MenuRow(Icons.Rounded.Undo, "撤回") { onRevoke() }
                 Box(
                     Modifier
                         .padding(horizontal = 14.dp)
@@ -436,24 +535,44 @@ internal fun ChatActionMenu(
                         .height(1.dp)
                         .background(Color.White.copy(alpha = 0.10f)),
                 )
-                MenuRow(Icons.Rounded.Close, "取消", onDismiss)
+                MenuRow(Icons.Rounded.Close, "取消") { onDismiss() }
             }
         }
     }
 }
 
 @Composable
-private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun MenuRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = Color.White.copy(alpha = 0.85f),
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .glassClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (enabled) tint else tint.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp),
+        )
         Spacer(Modifier.width(12.dp))
-        Text(label, color = Color.White, fontSize = 14.sp)
+        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.55f), fontSize = 14.sp)
+        if (busy) {
+            Spacer(Modifier.width(8.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                color = Color.White.copy(alpha = 0.8f),
+                strokeWidth = 1.5.dp,
+            )
+        }
     }
 }
 
