@@ -9,6 +9,7 @@ const routes = [
   { path: '/announcements', name: 'announcements', component: () => import('./views/Announcements.vue') },
   { path: '/modules', name: 'modules', component: () => import('./views/Modules.vue') },
   { path: '/service', name: 'service', component: () => import('./views/Service.vue') },
+  { path: '/users', name: 'users', component: () => import('./views/Users.vue') },
   { path: '/lottery', name: 'lottery', component: () => import('./views/Lottery.vue') },
   { path: '/lottery-logs', name: 'lottery-logs', component: () => import('./views/LotteryLogs.vue') },
   { path: '/version', name: 'version', component: () => import('./views/Version.vue') },

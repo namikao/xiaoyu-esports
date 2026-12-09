@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strconv"
@@ -35,6 +36,8 @@ func (s *Server) registerService(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/service/agents", s.serviceAgents)
 	m.HandleFunc("GET /api/v1/service/chat", s.serviceChat)
 	m.HandleFunc("POST /api/v1/service/chat", s.serviceSend)
+	m.HandleFunc("DELETE /api/v1/service/chat/{id}", s.serviceRevoke)
+	m.HandleFunc("POST /api/v1/service/upload", s.serviceUpload)
 	m.HandleFunc("GET /api/v1/service/inbox", s.serviceInbox)
 	m.HandleFunc("GET /api/v1/service/inbox/messages", s.serviceInboxMessages)
 	m.HandleFunc("POST /api/v1/service/inbox/reply", s.serviceInboxReply)
@@ -42,7 +45,6 @@ func (s *Server) registerService(m *http.ServeMux) {
 	m.HandleFunc("GET /api/admin/service/agents", s.requireAdmin(s.adminServiceAgents))
 	m.HandleFunc("POST /api/admin/service/agents", s.requireAdmin(s.adminSetAgent))
 	m.HandleFunc("DELETE /api/admin/service/agents/{user_id}", s.requireAdmin(s.adminDelAgent))
-	m.HandleFunc("GET /api/admin/users", s.requireAdmin(s.adminUsers))
 	m.HandleFunc("GET /api/admin/service/threads", s.requireAdmin(s.adminServiceThreads))
 	m.HandleFunc("GET /api/admin/service/messages", s.requireAdmin(s.adminServiceMessages))
 	m.HandleFunc("POST /api/admin/service/reply", s.requireAdmin(s.adminServiceReply))
@@ -63,7 +65,7 @@ func (s *Server) serviceAuth(r *http.Request) (svcUser, bool) {
 	}
 	var u svcUser
 	err := s.Store.DB.QueryRow(
-		`SELECT u.id FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?`, tok,
+		`SELECT u.id FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ? AND u.banned = 0`, tok,
 	).Scan(&u.ID)
 	if err != nil {
 		return svcUser{}, false
@@ -200,6 +202,8 @@ type svcChatItem struct {
 	ID        int64  `json:"id"`
 	Sender    string `json:"sender"`
 	Body      string `json:"body"`
+	Kind      string `json:"kind"`
+	MediaURL  string `json:"media_url"`
 	CreatedAt string `json:"created_at"`
 	Read      int    `json:"read"`
 }
@@ -219,19 +223,6 @@ type svcAdminAgent struct {
 	SortOrder int64  `json:"sort_order"`
 	Email     string `json:"email"`
 	CreatedAt string `json:"created_at"`
-}
-
-type svcAdminUser struct {
-	ID        int64  `json:"id"`
-	Email     string `json:"email"`
-	Nick      string `json:"nick"`
-	Avatar    string `json:"avatar"`
-	CreatedAt string `json:"created_at"`
-	IsAgent   bool   `json:"is_agent"`
-	Points    int64  `json:"points"`
-	Tickets   int64  `json:"tickets"`
-	Online    bool   `json:"online"`
-	SortOrder int64  `json:"sort_order"`
 }
 
 type svcAdminThread struct {
@@ -274,16 +265,34 @@ func svcAgentErr(w http.ResponseWriter, err error) {
 	fail(w, http.StatusInternalServerError, "读取客服失败")
 }
 
+// svcMsgPayload 解析正文 + 可选的图片消息：kind=image 且 media_url 非空时允许正文为空。
+func svcMsgPayload(w http.ResponseWriter, body, kind, mediaURL string) (string, string, string, bool) {
+	mediaURL = strings.TrimSpace(mediaURL)
+	if kind == "image" && mediaURL != "" {
+		return svcTrunc(strings.TrimSpace(body), 2000), "image", mediaURL, true
+	}
+	b, ok := svcCheckBody(w, body)
+	return b, "text", "", ok
+}
+
+// svcMsgPreview 是会话列表里那行摘要；纯图片消息没有正文。
+func svcMsgPreview(body string) string {
+	if body == "" {
+		return "[图片]"
+	}
+	return svcTrunc(body, 80)
+}
+
 // svcInsertMessage 等价 Python 的 _insert_service_message：发件人自己那边已读。
-func svcInsertMessage(ex execer, threadID int64, sender, body, t string) (int64, error) {
+func svcInsertMessage(ex execer, threadID int64, sender, body, kind, mediaURL, t string) (int64, error) {
 	readUser, readAgent := 0, 1
 	if sender == "user" {
 		readUser, readAgent = 1, 0
 	}
 	res, err := ex.Exec(
-		`INSERT INTO service_messages(thread_id, sender, body, read_user, read_agent, created_at)
-		 VALUES (?,?,?,?,?,?)`,
-		threadID, sender, body, readUser, readAgent, t,
+		`INSERT INTO service_messages(thread_id, sender, body, kind, media_url, read_user, read_agent, created_at)
+		 VALUES (?,?,?,?,?,?,?,?)`,
+		threadID, sender, body, kind, mediaURL, readUser, readAgent, t,
 	)
 	if err != nil {
 		return 0, err
@@ -411,7 +420,7 @@ func (s *Server) serviceChat(w http.ResponseWriter, r *http.Request) {
 
 	items := []svcChatItem{}
 	rows, err := s.Store.DB.Query(
-		`SELECT id, sender, body, read_agent, created_at FROM service_messages
+		`SELECT id, sender, body, kind, media_url, read_agent, created_at FROM service_messages
 		 WHERE thread_id = ? AND id > ? ORDER BY id`,
 		threadID, afterID,
 	)
@@ -422,7 +431,7 @@ func (s *Server) serviceChat(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it svcChatItem
 		var readAgent int
-		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &readAgent, &it.CreatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &it.Kind, &it.MediaURL, &readAgent, &it.CreatedAt); err != nil {
 			rows.Close()
 			fail(w, http.StatusInternalServerError, "读取消息失败")
 			return
@@ -455,16 +464,19 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		AgentID int64  `json:"agent_id"`
-		Body    string `json:"body"`
+		AgentID  int64  `json:"agent_id"`
+		Body     string `json:"body"`
+		Kind     string `json:"kind"`
+		MediaURL string `json:"media_url"`
 	}
 	if !svcDecode(w, r, &in) {
 		return
 	}
-	body, ok := svcCheckBody(w, in.Body)
+	body, kind, mediaURL, ok := svcMsgPayload(w, in.Body, in.Kind, in.MediaURL)
 	if !ok {
 		return
 	}
+	preview := svcMsgPreview(body)
 	t := nowISO()
 
 	if _, err := s.svcAgentOr404(in.AgentID); err != nil {
@@ -486,7 +498,7 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 		res, err := tx.Exec(
 			`INSERT INTO service_threads(user_id, agent_id, last_message, unread_user, unread_agent, created_at, updated_at)
 			 VALUES (?,?,?,0,1,?,?)`,
-			me.ID, in.AgentID, svcTrunc(body, 80), t, t,
+			me.ID, in.AgentID, svcTrunc(preview, 80), t, t,
 		)
 		if err != nil {
 			fail(w, http.StatusInternalServerError, "发送失败")
@@ -499,14 +511,14 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 	default:
 		if _, err := tx.Exec(
 			`UPDATE service_threads SET last_message=?, unread_agent=unread_agent+1, updated_at=? WHERE id=?`,
-			svcTrunc(body, 80), t, threadID,
+			svcTrunc(preview, 80), t, threadID,
 		); err != nil {
 			fail(w, http.StatusInternalServerError, "发送失败")
 			return
 		}
 	}
 
-	msgID, err := svcInsertMessage(tx, threadID, "user", body, t)
+	msgID, err := svcInsertMessage(tx, threadID, "user", body, kind, mediaURL, t)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
@@ -516,6 +528,104 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "thread_id": threadID, "id": msgID})
+}
+
+var svcChatImageExt = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+
+// serviceUpload 收聊天图片：png/jpg/webp、≤8MB，走和归档同一套 S3 客户端。
+func (s *Server) serviceUpload(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.serviceAuth(r); !ok {
+		fail(w, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 9<<20) // 8MB 图 + multipart 头
+	mr, err := r.MultipartReader()
+	if err != nil {
+		fail(w, http.StatusBadRequest, "上传内容解析失败")
+		return
+	}
+	var part *multipart.Part
+	for {
+		p, err := mr.NextPart()
+		if err != nil {
+			fail(w, http.StatusBadRequest, "上传内容解析失败")
+			return
+		}
+		if p.FormName() == "file" {
+			part = p
+			break
+		}
+		p.Close()
+	}
+	defer part.Close()
+
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(part.Header.Get("Content-Type"), ";")[0]))
+	ext, ok := svcChatImageExt[mime]
+	if !ok {
+		fail(w, http.StatusBadRequest, "只支持 PNG / JPG / WEBP")
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(part, 8<<20+1))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "读取上传内容失败")
+		return
+	}
+	if len(data) > 8<<20 {
+		fail(w, http.StatusRequestEntityTooLarge, "图片太大了，8MB 以内")
+		return
+	}
+	if len(data) == 0 {
+		fail(w, http.StatusBadRequest, "空文件")
+		return
+	}
+
+	cfg := svcArchiveConfig()
+	cli := svcS3Client(cfg)
+	if cli == nil {
+		fail(w, http.StatusInternalServerError, "对象存储没配置")
+		return
+	}
+	sum := sha256.Sum256(data)
+	key := fmt.Sprintf("xiaoyu/chat/%x.%s", sum[:6], ext)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(cfg.bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String(mime),
+	}); err != nil {
+		fail(w, http.StatusBadGateway, "上传对象存储失败："+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": cfg.publicBase + "/" + key})
+}
+
+// serviceRevoke 撤回自己的消息：正文清空、标记 revoked、图片地址清掉。
+func (s *Server) serviceRevoke(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.serviceAuth(r)
+	if !ok {
+		fail(w, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusNotFound, "消息不存在")
+		return
+	}
+	res, err := s.Store.DB.Exec(
+		`UPDATE service_messages SET body='', kind='revoked', media_url=''
+		 WHERE id=? AND sender='user'
+		   AND thread_id IN (SELECT id FROM service_threads WHERE user_id=?)`, id, me.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "撤回失败")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		fail(w, http.StatusNotFound, "消息不存在或不能撤回")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) serviceInbox(w http.ResponseWriter, r *http.Request) {
@@ -584,7 +694,7 @@ func (s *Server) serviceInboxMessages(w http.ResponseWriter, r *http.Request) {
 
 	items := []svcChatItem{}
 	rows, err := s.Store.DB.Query(
-		`SELECT id, sender, body, read_user, created_at FROM service_messages
+		`SELECT id, sender, body, kind, media_url, read_user, created_at FROM service_messages
 		 WHERE thread_id = ? AND id > ? ORDER BY id`,
 		threadID, afterID,
 	)
@@ -595,7 +705,7 @@ func (s *Server) serviceInboxMessages(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it svcChatItem
 		var readUser int
-		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &readUser, &it.CreatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &it.Kind, &it.MediaURL, &readUser, &it.CreatedAt); err != nil {
 			rows.Close()
 			fail(w, http.StatusInternalServerError, "读取消息失败")
 			return
@@ -630,14 +740,17 @@ func (s *Server) serviceInboxReply(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ThreadID int64  `json:"thread_id"`
 		Body     string `json:"body"`
+		Kind     string `json:"kind"`
+		MediaURL string `json:"media_url"`
 	}
 	if !svcDecode(w, r, &in) {
 		return
 	}
-	body, ok := svcCheckBody(w, in.Body)
+	body, kind, mediaURL, ok := svcMsgPayload(w, in.Body, in.Kind, in.MediaURL)
 	if !ok {
 		return
 	}
+	preview := svcMsgPreview(body)
 	if _, mine, err := s.svcThreadForAgent(in.ThreadID, me.ID); err != nil || !mine {
 		fail(w, http.StatusNotFound, "会话不存在")
 		return
@@ -650,14 +763,14 @@ func (s *Server) serviceInboxReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	msgID, err := svcInsertMessage(tx, in.ThreadID, "agent", body, t)
+	msgID, err := svcInsertMessage(tx, in.ThreadID, "agent", body, kind, mediaURL, t)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
 	}
 	if _, err := tx.Exec(
 		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=? WHERE id=?`,
-		svcTrunc(body, 80), t, in.ThreadID,
+		preview, t, in.ThreadID,
 	); err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
@@ -698,80 +811,6 @@ func (s *Server) adminServiceAgents(w http.ResponseWriter, r *http.Request) {
 		it.Avatar = svcAvatar(email)
 		it.Online = online != 0
 		it.Email = email
-		items = append(items, it)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
-}
-
-func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	limit := svcClamp(svcQueryInt(r, "limit", 50), 1, 200)
-
-	query := `SELECT id, email, nick, created_at, points, tickets FROM users ORDER BY id DESC LIMIT ?`
-	args := []any{limit}
-	if q != "" {
-		query = `SELECT id, email, nick, created_at, points, tickets FROM users
-		 WHERE email LIKE ? OR nick LIKE ? ORDER BY id DESC LIMIT ?`
-		args = []any{"%" + q + "%", "%" + q + "%", limit}
-	}
-	rows, err := s.Store.DB.Query(query, args...)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "读取用户失败")
-		return
-	}
-	type userRow struct {
-		id        int64
-		email     string
-		nick      string
-		createdAt string
-		points    int64
-		tickets   int64
-	}
-	var list []userRow
-	for rows.Next() {
-		var u userRow
-		if err := rows.Scan(&u.id, &u.email, &u.nick, &u.createdAt, &u.points, &u.tickets); err != nil {
-			rows.Close()
-			fail(w, http.StatusInternalServerError, "读取用户失败")
-			return
-		}
-		list = append(list, u)
-	}
-	rows.Close()
-
-	type agentFlags struct {
-		online    int
-		sortOrder int64
-	}
-	agents := map[int64]agentFlags{}
-	arows, err := s.Store.DB.Query(`SELECT user_id, online, sort_order FROM service_agents`)
-	if err == nil {
-		for arows.Next() {
-			var id int64
-			var f agentFlags
-			if arows.Scan(&id, &f.online, &f.sortOrder) == nil {
-				agents[id] = f
-			}
-		}
-		arows.Close()
-	}
-
-	items := []svcAdminUser{}
-	for _, u := range list {
-		it := svcAdminUser{
-			ID:        u.id,
-			Email:     u.email,
-			Nick:      svcNickOrDefault(u.email, u.nick),
-			Avatar:    svcAvatar(u.email),
-			CreatedAt: u.createdAt,
-			Points:    u.points,
-			Tickets:   u.tickets,
-		}
-		if f, ok := agents[u.id]; ok {
-			it.IsAgent = true
-			it.Online = f.online != 0
-			it.SortOrder = f.sortOrder
-		}
 		items = append(items, it)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
@@ -880,7 +919,7 @@ func (s *Server) adminServiceMessages(w http.ResponseWriter, r *http.Request) {
 
 	items := []svcChatItem{}
 	rows, err := s.Store.DB.Query(
-		`SELECT id, sender, body, read_user, created_at FROM service_messages
+		`SELECT id, sender, body, kind, media_url, read_user, created_at FROM service_messages
 		 WHERE thread_id = ? ORDER BY id`, threadID,
 	)
 	if err != nil {
@@ -890,7 +929,7 @@ func (s *Server) adminServiceMessages(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it svcChatItem
 		var readUser int
-		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &readUser, &it.CreatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Sender, &it.Body, &it.Kind, &it.MediaURL, &readUser, &it.CreatedAt); err != nil {
 			rows.Close()
 			fail(w, http.StatusInternalServerError, "读取消息失败")
 			return
@@ -943,7 +982,7 @@ func (s *Server) adminServiceReply(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
 	}
-	if _, err := svcInsertMessage(tx, in.ThreadID, "agent", body, t); err != nil {
+	if _, err := svcInsertMessage(tx, in.ThreadID, "agent", body, "text", "", t); err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
 	}
@@ -964,7 +1003,7 @@ func (s *Server) adminServiceReply(w http.ResponseWriter, r *http.Request) {
 // ------------------------------------------------------------------ 归档（每 6 小时把超出 KEEP 条的旧消息加密传对象存储）
 
 type svcArchiveCfg struct {
-	endpoint, bucket, region, key, secret, prefix string
+	endpoint, bucket, region, key, secret, prefix, publicBase string
 }
 
 // svcEnvFile 读 console 的 .env 当环境变量的兜底，等价 Python 的 _archive_settings。
@@ -1009,12 +1048,13 @@ func svcArchiveConfig() svcArchiveCfg {
 		prefix = svcPick(f, "CHAT_S3_PREFIX", "xiaoyu/chat")
 	}
 	return svcArchiveCfg{
-		endpoint: svcPick(f, "S3_ENDPOINT", "https://cn-nb2.rains3.com"),
-		bucket:   svcPick(f, "S3_BUCKET", "11123"),
-		region:   svcPick(f, "S3_REGION", "cn-nb2"),
-		key:      svcPick(f, "S3_KEY", ""),
-		secret:   svcPick(f, "S3_SECRET", ""),
-		prefix:   strings.Trim(prefix, "/"),
+		endpoint:   svcPick(f, "S3_ENDPOINT", "https://cn-nb2.rains3.com"),
+		bucket:     svcPick(f, "S3_BUCKET", "11123"),
+		region:     svcPick(f, "S3_REGION", "cn-nb2"),
+		key:        svcPick(f, "S3_KEY", ""),
+		secret:     svcPick(f, "S3_SECRET", ""),
+		prefix:     strings.Trim(prefix, "/"),
+		publicBase: strings.TrimRight(svcPick(f, "PUBLIC_BASE", "https://11123.cn-nb2.rains3.com"), "/"),
 	}
 }
 
@@ -1110,7 +1150,7 @@ func (s *Server) serviceArchiveOnce() {
 
 func (s *Server) svcArchiveThread(cli *s3.Client, cfg svcArchiveCfg, key []byte, tid int64) error {
 	rows, err := s.Store.DB.Query(
-		`SELECT id, sender, body, read_user, read_agent, created_at FROM service_messages
+		`SELECT id, sender, body, kind, media_url, read_user, read_agent, created_at FROM service_messages
 		 WHERE thread_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
 		tid, svcArchiveKeep(),
 	)
@@ -1121,6 +1161,8 @@ func (s *Server) svcArchiveThread(cli *s3.Client, cfg svcArchiveCfg, key []byte,
 		ID        int64  `json:"id"`
 		Sender    string `json:"sender"`
 		Body      string `json:"body"`
+		Kind      string `json:"kind"`
+		MediaURL  string `json:"media_url"`
 		ReadUser  int    `json:"read_user"`
 		ReadAgent int    `json:"read_agent"`
 		CreatedAt string `json:"created_at"`
@@ -1128,7 +1170,7 @@ func (s *Server) svcArchiveThread(cli *s3.Client, cfg svcArchiveCfg, key []byte,
 	var msgs []msg
 	for rows.Next() {
 		var m msg
-		if err := rows.Scan(&m.ID, &m.Sender, &m.Body, &m.ReadUser, &m.ReadAgent, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Sender, &m.Body, &m.Kind, &m.MediaURL, &m.ReadUser, &m.ReadAgent, &m.CreatedAt); err != nil {
 			rows.Close()
 			return err
 		}

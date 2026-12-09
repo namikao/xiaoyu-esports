@@ -115,6 +115,7 @@ func (s *Server) Routes() http.Handler {
 	s.registerLottery(m)
 	s.registerService(m)
 	s.registerUsers(m)
+	s.registerAdminUsers(m)
 
 	return cors(m)
 }

@@ -38,6 +38,10 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.graphicsLayer
@@ -155,7 +159,12 @@ private const val SHOP_URL = "https://xynb.club/"
 private const val UI_PREFS = "xiaoyu_ui"
 private const val KEY_TAB_ANIM = "tab_anim" // "slide" | "fade"
 
-/** 购卡站自带浅色背景图；WebView 跟随系统深色时会切成深色壳，这里强制回浅色主题。 */
+/**
+ * 购卡站自带浅色背景图；WebView 跟随系统深色时会切成深色壳，这里强制回浅色主题。
+ * 同时解锁文档滚动：站点主题样式给 body 挂了 `overflow-x: clip !important`，在 Android WebView 里
+ * 文档滚动条会一起被裁掉（页面能显示、拖不动）；bootstrap/layui 弹层也会给 body 写 overflow:hidden 不回收。
+ * 末尾的 padding-bottom 让正文不被底部悬浮栏压住。
+ */
 private const val SHOP_LIGHT_JS = """
 (function(){
   try { localStorage.setItem('uc-theme', 'light'); } catch (e) {}
@@ -184,10 +193,24 @@ private const val SHOP_LIGHT_JS = """
       b.style.setProperty('background-image', 'none', 'important');
     } catch (e) {}
   }
+  function unfreeze() {
+    try {
+      // 站点主题给 body 挂了 overflow-x:clip!important（会把文档滚动一起裁掉），弹层还会留 overflow:hidden。
+      // 这里把滚动交给 html，body 保持 visible —— 否则 body 变成滚动容器，.uc-topbar 的 sticky 会失效。
+      h.style.setProperty('overflow-x', 'hidden', 'important');
+      h.style.setProperty('overflow-y', 'auto', 'important');
+      b.style.setProperty('overflow-x', 'visible', 'important');
+      b.style.setProperty('overflow-y', 'visible', 'important');
+      b.style.setProperty('touch-action', 'pan-x pan-y', 'important');
+      // 底部悬浮栏压住的末段内容给回来
+      b.style.setProperty('padding-bottom', '96px', 'important');
+    } catch (e) {}
+  }
   force();
-  setTimeout(force, 300);
-  setTimeout(force, 1200);
-  setTimeout(force, 3000);
+  unfreeze();
+  setTimeout(function () { force(); unfreeze(); }, 300);
+  setTimeout(function () { force(); unfreeze(); }, 1200);
+  setTimeout(function () { force(); unfreeze(); }, 3000);
 })();
 """
 
@@ -334,6 +357,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         }
         }
       }
+        val tabPresses = remember { List(Tab.entries.size) { mutableStateOf(false) } }
         FloatingBottomBar(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -345,43 +369,85 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
             isBlurEnabled = true,
         ) {
             Tab.entries.forEach { t ->
+                val selected = tab == t
+                // 按压状态提到 MainTabs 作用域：FloatingBottomBar 会把 content 组合两遍（可见行 + 采样用 alpha=0 行），
+                // 触摸实际落在采样行上，只有共享状态才能让可见行跟着缩
+                val press = tabPresses[t.ordinal]
+                // 按压缩到 0.94 再弹簧回弹（只观察手势、不消费事件，点击仍归 FloatingBottomBarItem）
+                val pressScale by animateFloatAsState(
+                    targetValue = if (press.value) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+                    label = "tabPress",
+                )
+                // 选中项图标轻微放大 + 上移
+                val selProgress by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+                    label = "tabSelected",
+                )
                 FloatingBottomBarItem(
                     onClick = { selectTab(t) },
                     modifier = Modifier.defaultMinSize(minWidth = 76.dp),
                 ) {
-                    Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            t.iconOn,
-                            contentDescription = t.label,
-                            tint = if (tab == t) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                            modifier = Modifier.size(26.dp),
-                        )
-                        // 客服总未读红点
-                        if (t == Tab.Service && ServiceUnread.total > 0) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF3B5C))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    if (ServiceUnread.total > 99) "99+" else ServiceUnread.total.toString(),
-                                    color = Color.White,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    press.value = true
+                                    waitForUpOrCancellation()
+                                    press.value = false
+                                }
+                            }
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            },
+                        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                t.iconOn,
+                                contentDescription = t.label,
+                                tint = if (selected) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .graphicsLayer {
+                                        val s = 1f + 0.08f * selProgress
+                                        scaleX = s
+                                        scaleY = s
+                                        translationY = -1.5.dp.toPx() * selProgress
+                                    },
+                            )
+                            // 客服总未读红点
+                            if (t == Tab.Service && ServiceUnread.total > 0) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF3B5C))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        if (ServiceUnread.total > 99) "99+" else ServiceUnread.total.toString(),
+                                        color = Color.White,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            t.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (selected) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                            maxLines = 1,
+                        )
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        t.label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (tab == t) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (tab == t) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                        maxLines = 1,
-                    )
                 }
             }
         }
@@ -422,7 +488,12 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                 onClose = { RedeemState.open = false },
             )
         }
-        AnnounceSheet(visible = announceOpen, announce = announce, onDismiss = { announceOpen = false })
+        AnnounceSheet(
+            visible = announceOpen,
+            announce = announce,
+            backdrop = bgBackdrop,
+            onDismiss = { announceOpen = false },
+        )
 
         // 内置更新：强制浮层不可关，非强制是顶部液态玻璃横幅
         val uv = update
@@ -605,6 +676,16 @@ private fun ShopTab(visible: Boolean, onExitShop: () -> Unit) {
         WebView(ctx).apply {
             setBackgroundColor(android.graphics.Color.WHITE)
             overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
+            // 页面靠 WebView 自己滚；显式打开嵌套滚动，免得被任何 Compose/ViewGroup 父级拦成死页
+            isNestedScrollingEnabled = true
+            isFocusable = true
+            setOnTouchListener { v, e ->
+                // 手指一落地就让父级放弃拦截（返回 false，事件照样交给 WebView 自己滚动）
+                if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                false
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -631,6 +712,11 @@ private fun ShopTab(visible: Boolean, onExitShop: () -> Unit) {
                 override fun onPageFinished(view: WebView, url: String) {
                     view.evaluateJavascript(SHOP_LIGHT_JS, null)
                     loading = false
+                }
+
+                // 分类切换是 history.pushState（不会重新 onPageFinished），这里补一次注入
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    view.evaluateJavascript(SHOP_LIGHT_JS, null)
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -959,54 +1045,48 @@ private fun GuestSettings(backdrop: Backdrop, onLogin: () -> Unit) {
 }
 
 @Composable
-private fun AnnounceSheet(visible: Boolean, announce: Announce?, onDismiss: () -> Unit) {
-    // 反水弹窗过渡：遮罩淡入 → 面板弹簧放大 → 头/文/按钮错落入场
+private fun AnnounceSheet(
+    visible: Boolean,
+    announce: Announce?,
+    backdrop: Backdrop,
+    onDismiss: () -> Unit,
+) {
+    // 液态玻璃公告：遮罩淡入 → 卡片非等比弹开（1 → 0.72 阻尼弹簧）→ 头/文/按钮 30ms 错落淡入上移
     var render by remember { mutableStateOf(false) }
     val scrim = remember { Animatable(0f) }
-    val panel = remember { Animatable(0f) }
+    val pop = remember { Animatable(0f) }
     val header = remember { Animatable(0f) }
     val body = remember { Animatable(0f) }
     val action = remember { Animatable(0f) }
-    val btnPress = remember { MutableInteractionSource() }
-    val btnPressed by btnPress.collectIsPressedAsState()
-    val btnScale by animateFloatAsState(
-        targetValue = if (btnPressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
-        label = "announceBtnPress",
-    )
 
     LaunchedEffect(visible) {
         if (visible) {
             render = true
+            scrim.snapTo(0f)
+            pop.snapTo(0f)
             header.snapTo(0f)
             body.snapTo(0f)
             action.snapTo(0f)
-            panel.snapTo(0f)
-            scrim.snapTo(0f)
-            launch { scrim.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
+            launch { scrim.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
             launch {
-                panel.animateTo(
+                pop.animateTo(
                     1f,
-                    spring(dampingRatio = 0.70f, stiffness = 340f),
+                    spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
                 )
             }
-            delay(55)
-            launch { header.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
-            delay(70)
-            launch { body.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
-            delay(55)
-            launch {
-                action.animateTo(
-                    1f,
-                    spring(dampingRatio = 0.76f, stiffness = 420f),
-                )
-            }
+            delay(30)
+            launch { header.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+            delay(30)
+            launch { body.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
+            delay(30)
+            launch { action.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
         } else if (render) {
-            launch { action.animateTo(0f, tween(110)) }
-            launch { body.animateTo(0f, tween(130)) }
-            launch { header.animateTo(0f, tween(130)) }
-            launch { panel.animateTo(0f, tween(200, easing = FastOutSlowInEasing)) }
-            scrim.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            // 反向：按钮先收，再正文、标题，最后卡片合上
+            action.animateTo(0f, tween(80, easing = FastOutSlowInEasing))
+            body.animateTo(0f, tween(90, easing = FastOutSlowInEasing))
+            header.animateTo(0f, tween(90, easing = FastOutSlowInEasing))
+            launch { scrim.animateTo(0f, tween(190, easing = FastOutSlowInEasing)) }
+            pop.animateTo(0f, tween(170, easing = FastOutSlowInEasing))
             render = false
         }
     }
@@ -1017,150 +1097,147 @@ private fun AnnounceSheet(visible: Boolean, announce: Announce?, onDismiss: () -
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = scrim.value }
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.5f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) { onDismiss() },
         contentAlignment = Alignment.Center,
     ) {
-        val shape = RoundedCornerShape(28.dp)
-        val p = panel.value
-        Column(
-            Modifier
+        LiquidGlassBox(
+            backdrop = backdrop,
+            modifier = Modifier
                 .padding(horizontal = 22.dp)
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val s = lerp(0.82f, 1f, p)
-                    scaleX = s
-                    scaleY = s
-                    alpha = p.coerceIn(0f, 1f)
-                    translationY = lerp(42f, 0f, p)
+                    val p = pop.value.coerceIn(0f, 1f)
+                    scaleX = lerp(0.94f, 1f, p)
+                    scaleY = lerp(0.86f, 1f, p)
+                    alpha = p
                 }
-                .clip(shape)
-                .background(Color(0xE612141A))
-                .border(0.5.dp, Color.White.copy(alpha = 0.5f), shape)
+                // 吞掉卡片上的点击，只有遮罩点击才关闭
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) { },
+            style = LiquidGlassStyle.Panel,
+            radius = 28.dp,
+            surfaceAlphaOverride = 0.16f,
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = header.value
-                        translationY = lerp(18f, 0f, header.value)
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = header.value
+                            translationY = lerp(16f, 0f, header.value)
+                        }
+                        .padding(start = 22.dp, end = 12.dp, top = 20.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnnounceIconChip(size = 54.dp) {
+                        Icon(
+                            Icons.Rounded.Campaign,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(28.dp),
+                        )
                     }
-                    .padding(start = 22.dp, end = 12.dp, top = 20.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnnounceIconChip(size = 54.dp) {
-                    Icon(
-                        Icons.Rounded.Campaign,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(28.dp),
-                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "官方公告",
+                            color = AnnounceAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Text(
+                            announce?.title?.takeIf { it.isNotBlank() } ?: "云端公告",
+                            color = AnnounceTitle,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 28.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "重要消息，与你分享",
+                            color = AnnounceBody,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .glassClickable { onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.07f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "关闭",
+                                tint = Color.White.copy(alpha = 0.75f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = body.value
+                            translationY = lerp(20f, 0f, body.value)
+                        }
+                        .heightIn(max = 340.dp)
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 22.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        "官方公告",
-                        color = AnnounceAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.8.sp,
-                    )
-                    Text(
-                        announce?.title?.takeIf { it.isNotBlank() } ?: "云端公告",
-                        color = AnnounceTitle,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 28.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "重要消息，与你分享",
+                        announce?.content?.takeIf { it.isNotBlank() }
+                            ?: announce?.summary?.takeIf { it.isNotBlank() }
+                            ?: "暂无公告",
                         color = AnnounceBody,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 23.sp,
                     )
                 }
                 Box(
                     Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable { onDismiss() },
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = action.value
+                            translationY = lerp(24f, 0f, action.value)
+                        }
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 20.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.08f),
+                                ),
+                            ),
+                        )
+                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                        // 按压缩放 0.96 + 弹簧回弹，替代生硬 ripple
+                        .glassClickable { onDismiss() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.07f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = Color.White.copy(alpha = 0.75f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
+                    Text("我知道了", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = body.value
-                        translationY = lerp(22f, 0f, body.value)
-                    }
-                    .heightIn(max = 340.dp)
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 22.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Text(
-                    announce?.content?.takeIf { it.isNotBlank() }
-                        ?: announce?.summary?.takeIf { it.isNotBlank() }
-                        ?: "暂无公告",
-                    color = AnnounceBody,
-                    fontSize = 14.sp,
-                    lineHeight = 23.sp,
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = action.value
-                        translationY = lerp(28f, 0f, action.value)
-                        scaleX = btnScale
-                        scaleY = btnScale
-                    }
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 20.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.16f),
-                                Color.White.copy(alpha = 0.08f),
-                            ),
-                        ),
-                    )
-                    .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-                    .clickable(
-                        interactionSource = btnPress,
-                        indication = null,
-                    ) { onDismiss() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("我知道了", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -190,7 +190,7 @@ func (s *Server) userFromRequest(r *http.Request) (publicUser, bool) {
 	}
 	var u publicUser
 	err := s.Store.DB.QueryRow(
-		`SELECT u.id, u.email, u.nick FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token=?`,
+		`SELECT u.id, u.email, u.nick FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token=? AND u.banned=0`,
 		token,
 	).Scan(&u.ID, &u.Email, &u.Nick)
 	if err != nil {
@@ -450,11 +450,16 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		uid     int64
 		nick    string
 		pwdHash string
+		banned  int
 	)
-	err := s.Store.DB.QueryRow(`SELECT id, nick, pwd_hash FROM users WHERE email=?`, email).
-		Scan(&uid, &nick, &pwdHash)
+	err := s.Store.DB.QueryRow(`SELECT id, nick, pwd_hash, banned FROM users WHERE email=?`, email).
+		Scan(&uid, &nick, &pwdHash, &banned)
 	if err != nil || !verifyPwd(strings.TrimSpace(in.Password), pwdHash) {
 		fail(w, http.StatusUnauthorized, "邮箱或密码不对")
+		return
+	}
+	if banned != 0 {
+		fail(w, http.StatusForbidden, "账号已被禁用")
 		return
 	}
 	token := newToken()
