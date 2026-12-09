@@ -232,6 +232,8 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
     var tab by remember { mutableStateOf(Tab.Home) }
     var announce by remember { mutableStateOf<Announce?>(null) }
     var announceOpen by remember { mutableStateOf(false) }
+    // 抽奖 overlay 关掉后 +1，首页据此重新拉积分/券余额
+    var walletTick by remember { mutableIntStateOf(0) }
     var update by remember { mutableStateOf<AppVersion?>(null) }
     var updating by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
@@ -338,7 +340,13 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                             backdrop = bgBackdrop,
                             session = session,
                             announce = announce,
+                            walletTick = walletTick,
                             onOpenAnnounce = { announceOpen = true },
+                            onOpenLottery = { LotteryState.open = true },
+                            onOpenScratch = { ScratchState.open = true },
+                            onOpenBox = { BoxState.open = true },
+                            onOpenRedeem = { RedeemState.open = true },
+                            onNeedLogin = onLoginRequest,
                         )
                         Tab.Start -> StartTab(backdrop = bgBackdrop)
                         Tab.Shop -> Unit
@@ -449,36 +457,38 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         if (chatTarget != null && chatToken != null) {
             ServiceChatOverlay(target = chatTarget, token = chatToken, onClose = { ServiceChatState.target = null })
         }
-        if (LotteryState.open) {
+        // 抽奖四个整屏页：弹入/退出动画在 MainTabs 层统一处理，关掉后刷新首页余额
+        LotteryOverlayPop(LotteryState.open, onClosed = { walletTick++ }) {
             LotteryOverlay(
                 session = session,
                 onNeedLogin = onLoginRequest,
                 onClose = { LotteryState.open = false },
             )
         }
-        if (ScratchState.open) {
+        LotteryOverlayPop(ScratchState.open, onClosed = { walletTick++ }) {
             ScratchOverlay(
                 session = session,
                 onNeedLogin = onLoginRequest,
                 onClose = { ScratchState.open = false },
             )
         }
-        if (BoxState.open) {
+        LotteryOverlayPop(BoxState.open, onClosed = { walletTick++ }) {
             BoxOverlay(
                 session = session,
                 onNeedLogin = onLoginRequest,
                 onClose = { BoxState.open = false },
             )
         }
-        if (QiuqiuState.open) {
-            QiuqiuOverlay(onClose = { QiuqiuState.open = false })
-        }
-        if (RedeemState.open) {
+        LotteryOverlayPop(RedeemState.open, onClosed = { walletTick++ }) {
             RedeemOverlay(
                 session = session,
                 onNeedLogin = onLoginRequest,
                 onClose = { RedeemState.open = false },
             )
+        }
+        // 查排名还留在客服页，不开弹入动画
+        if (QiuqiuState.open) {
+            QiuqiuOverlay(onClose = { QiuqiuState.open = false })
         }
         AnnounceSheet(
             visible = announceOpen,
@@ -511,7 +521,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
  * 返回 State，只在绘制阶段读值，动画期间不触发重组。
  */
 @Composable
-private fun rememberLiquidEnter(index: Int = 0, step: Long = 50L, maxStagger: Int = 10): State<Float> {
+internal fun rememberLiquidEnter(index: Int = 0, step: Long = 50L, maxStagger: Int = 10): State<Float> {
     val reduce = rememberReduceMotion()
     val delayMs = index.coerceIn(0, maxStagger) * step
     val p = remember { Animatable(if (reduce) 1f else 0f) }
@@ -531,7 +541,7 @@ private fun rememberLiquidEnter(index: Int = 0, step: Long = 50L, maxStagger: In
 }
 
 /** 0.9 → 1 缩放 + alpha + rise 位移；比纯 fade 有体积感。 */
-private fun Modifier.liquidEnter(
+internal fun Modifier.liquidEnter(
     p: State<Float>,
     rise: Dp = 8.dp,
     scaleFrom: Float = 0.90f,
@@ -952,90 +962,6 @@ private fun CardBox(
         surfaceAlphaOverride = 0.12f,
         content = content,
     )
-}
-
-@Composable
-private fun HomeTab(
-    backdrop: Backdrop,
-    session: SessionData?,
-    announce: Announce?,
-    onOpenAnnounce: () -> Unit,
-) {
-    // 对齐反水 ti2.c：液态玻璃公告卡（图标霜面 + 官方公告 + 标题 + 查看 › + 摘要）
-    val press = remember { MutableInteractionSource() }
-    val pressed by press.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "announceCardPress",
-    )
-    // 公告横幅入场：0.9 → 1 缩放 + 8dp 上移 + alpha，弹簧轻过冲
-    val enter = rememberLiquidEnter(0, step = 0L)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-        Spacer(Modifier.height(18.dp))
-        FanshuiPanel(
-            backdrop = backdrop,
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .fillMaxWidth()
-                .liquidEnter(enter, rise = 8.dp)
-                .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
-                }
-                .clickable(
-                    interactionSource = press,
-                    indication = null,
-                ) { onOpenAnnounce() },
-            radius = 21.dp,
-            pad = 20.dp,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AnnounceIconChip {
-                    Icon(
-                        Icons.Rounded.Campaign,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "官方公告",
-                        color = AnnounceAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        announce?.title?.takeIf { it.isNotBlank() } ?: "云端公告",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    "查看 ›",
-                    color = AnnounceAccent,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                announce?.summary?.takeIf { it.isNotBlank() }
-                    ?: announce?.content?.takeIf { it.isNotBlank() }
-                    ?: "暂无新公告",
-                color = AnnounceBody,
-                fontSize = 14.sp,
-                lineHeight = 23.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
 }
 
 @Composable
