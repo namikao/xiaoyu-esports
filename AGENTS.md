@@ -295,14 +295,14 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 
 ### 盲盒页
 
-外壳已重构为深色玻璃（`BoxScreen.kt`：深色 sky 底图 + 玻璃层板 + 玻璃信息卡），
-仅有盒子贴图保留原站素材：`app/src/main/assets/box/` 里的 `box-wrap.webp`、`box-lid.webp`、
-`box-inside.webp`、`sky.webp`，`BoxImage` 仍按原站 3D 盒子的透视画法合成（顶面 / 右侧面 / 正面 / 掀开的盖子）。
-样式基准见 <https://fk.xiaokwz.top/lottery/a/14>，但别把浅色卡面加回来。
+外壳为深色玻璃 + 渐变光斑（`BoxScreen.kt` 的 `GlassBackdrop()`），仅保留盒子贴图素材：
+`app/src/main/assets/box/` 里的 `box-wrap.webp`、`box-lid.webp`、`box-inside.webp`；
+`BoxImage` 仍按原站 3D 盒子的透视画法合成（顶面 / 右侧面 / 正面 / 掀开的盖子）。
+不再使用原站的浅色 sky 底图（`sky.webp` 已删除），页面外壳别改回浅色。
 
 ### 刮刮乐页
 
-外壳已重构为深色玻璃（`ScratchScreen.kt`），仅有卡面贴图保留原站素材：金框
+外壳为深色玻璃 + 渐变光斑（`ScratchScreen.kt`），仅保留卡面贴图素材：金框
 `app/src/main/assets/box/scratch-card.webp`，银色涂层 `scratch-foil.webp`；刮开逻辑、
 “可能中奖”列表都在同一个文件。奖品池由后端 `/api/v1/lottery` 的 `scratch.items` 返回。
 刮开阈值 55%，涂层用 Compose `BlendMode.Clear` 擦除；卡面里仍是浅色（原站配色），页面外壳不要改回浅色。
