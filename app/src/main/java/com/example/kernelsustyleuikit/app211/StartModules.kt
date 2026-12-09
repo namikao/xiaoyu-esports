@@ -536,7 +536,7 @@ private fun StatusDot(on: Boolean, breath: State<Float>, dotSize: Dp = 8.dp) {
     ) {
         Box(
             Modifier
-                .size(size)
+                .size(dotSize)
                 .graphicsLayer {
                     if (on) {
                         val b = breath.value
