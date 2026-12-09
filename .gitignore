@@ -11,3 +11,7 @@ key.jks
 sign.properties
 .backend-pull/
 .secrets.local.md
+node_modules/
+dist/
+.openchamber/
+*.apk
