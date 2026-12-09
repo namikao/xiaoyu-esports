@@ -2,14 +2,16 @@ package com.example.kernelsustyleuikit.app211
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -66,7 +67,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +76,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 /** 刮刮乐开关，客服页右上角菜单里点开 */
 object ScratchState {
@@ -88,8 +91,11 @@ private const val SCRATCH_REVEAL = 0.55f
 
 @Composable
 fun ScratchOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
-    BackHandler { onClose() }
+    GamePage(onClose) { close -> ScratchPage(session, onNeedLogin, close) }
+}
 
+@Composable
+private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
     var info by remember { mutableStateOf<LotteryInfo?>(null) }
     var card by remember { mutableStateOf<LotteryScratch?>(null) }
     var revealed by remember { mutableStateOf(false) }
@@ -99,7 +105,12 @@ fun ScratchOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
-    LightSystemBars()
+    DarkSystemBars()
+    // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
+    val bd = rememberLayerBackdrop {
+        drawRect(Color(0xFF080B14))
+        drawContent()
+    }
 
     DisposableEffect(Unit) {
         WheelSound.init(ctx)
@@ -136,18 +147,25 @@ fun ScratchOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (sky != null) {
-            Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF8CC8F0), Color(0xFFEBC9D8)))))
-        }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.16f)),
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            if (sky != null) {
+                Image(sky.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF17233C), Color(0xFF0B0F1B)))))
+            }
+            // 深色遮罩：把原站那张亮底图压成夜里看的样子
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.62f),
+                            Color.Black.copy(alpha = 0.42f),
+                            Color.Black.copy(alpha = 0.74f),
+                        ),
+                    ),
                 ),
-            ),
-        )
+            )
+        }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             AppTopBar(soundOn = soundOn, onBack = onClose, onSound = { soundOn = !soundOn })
@@ -159,45 +177,42 @@ fun ScratchOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                     .verticalScroll(rememberScrollState()),
             ) {
                 Spacer(Modifier.height(4.dp))
-                Column(
-                    Modifier
+                LiquidGlassBox(
+                    backdrop = bd,
+                    modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .glassEnter(rememberGlassEnter(0))
-                        .shadow(26.dp, RoundedCornerShape(30.dp), clip = false)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0xFFFDFDFF).copy(alpha = 0.96f),
-                                0.45f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
-                                1f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
-                            ),
-                        ),
+                        .glassEnter(rememberGlassEnter(0)),
+                    style = LiquidGlassStyle.Panel,
+                    radius = 30.dp,
+                    surfaceAlphaOverride = 0.10f,
                 ) {
-                    ScratchStage(
-                        info = info,
-                        card = card,
-                        revealed = revealed,
-                        loading = loading,
-                        sky = sky,
-                        onStart = {
-                            if (soundOn) WheelSound.boxOpen()
-                            start()
-                        },
-                        onReveal = {
-                            revealed = true
-                            if (soundOn) WheelSound.win()
-                        },
-                    )
-                    ScratchInfo(
-                        info = info,
-                        loggedIn = session != null,
-                        err = err,
-                        onLogin = onNeedLogin,
-                    )
+                    Column {
+                        ScratchStage(
+                            info = info,
+                            card = card,
+                            revealed = revealed,
+                            loading = loading,
+                            sky = sky,
+                            onStart = {
+                                if (soundOn) WheelSound.boxOpen()
+                                start()
+                            },
+                            onReveal = {
+                                revealed = true
+                                if (soundOn) WheelSound.win()
+                            },
+                        )
+                        ScratchInfo(
+                            info = info,
+                            loggedIn = session != null,
+                            err = err,
+                            onLogin = onNeedLogin,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
-                ScratchDetails(info)
+                ScratchDetails(bd, info)
                 Spacer(Modifier.height(112.dp))
             }
         }
@@ -243,7 +258,7 @@ private fun ScratchStage(
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.06f), Color.Transparent, Color.White.copy(alpha = 0.20f)),
+                        listOf(Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = 0.38f), Color.Black.copy(alpha = 0.62f)),
                     ),
                 ),
             )
@@ -394,33 +409,51 @@ private fun ScratchFace(
                 )
             },
     ) {
-        // 涂层下面的奖品
+        // 涂层下面的奖品：刮开才出现，scale 0.9 + 淡入
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (card != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        card.name,
-                        color = Ink,
-                        fontSize = if (card.code.isNotBlank()) 19.sp else 22.sp,
-                        fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        when (card.kind) {
-                            "physical" -> "实物奖品，截图找客服领取"
-                            "none" -> "谢谢参与"
-                            else -> "已到账"
-                        },
-                        color = Ink2,
-                        fontSize = 11.sp,
-                    )
-                    if (card.code.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        LightCodeChip(card.code)
+                val secret = card.cardContent.ifBlank { card.code }
+                val cardLabel = if (card.cardName == card.name) "" else card.cardName
+                AnimatedVisibility(
+                    visible = revealed,
+                    enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.9f),
+                    exit = fadeOut(tween(120)),
+                ) {
+                    Column(
+                        Modifier.padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            card.name,
+                            color = Ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            when (card.kind) {
+                                "physical" -> "实物奖品，截图找客服领取"
+                                "none" -> "谢谢参与"
+                                else -> "已到账"
+                            },
+                            color = Ink2,
+                            fontSize = 10.5.sp,
+                        )
+                        if (cardLabel.isNotBlank() || secret.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            CardSecretBlock(
+                                cardName = cardLabel,
+                                code = secret,
+                                modifier = Modifier.fillMaxWidth(),
+                                onLight = true,
+                            )
+                            if (secret.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                CopyCodeButton(secret, Modifier.fillMaxWidth(0.72f))
+                            }
+                        }
                     }
                 }
             } else {
@@ -487,17 +520,17 @@ private fun ScratchFace(
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White)
-                        .shadow(10.dp, RoundedCornerShape(999.dp))
-                        .clickable(enabled = !loading) { onStart() }
+                        .background(Color(0xFF121826).copy(alpha = 0.86f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                        .glassClickable(enabled = !loading) { onStart() }
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.CardGiftcard, null, tint = BlueA, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.CardGiftcard, null, tint = Color(0xFF9FC4FF), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
                     Text(
                         if (loading) "正在准备…" else "点这里刮一张",
-                        color = Ink,
+                        color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -510,7 +543,7 @@ private fun ScratchFace(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(BlueA)
+                        .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                 )
             }
@@ -532,14 +565,14 @@ private fun PrizeChips(items: List<LotteryPrize>) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.32f))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF9B8CFF)))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFC0B4FF)))
                 Spacer(Modifier.width(5.dp))
-                Text(p.name, color = Ink.copy(alpha = 0.82f), fontSize = 10.sp, maxLines = 1)
+                Text(p.name, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1)
             }
         }
     }
@@ -559,8 +592,8 @@ private fun ScratchInfo(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.24f),
-                    0.5f to Color.White.copy(alpha = 0.04f),
+                    0f to Color.Black.copy(alpha = 0.30f),
+                    0.5f to Color.Black.copy(alpha = 0.12f),
                     1f to Color.Transparent,
                 ),
             )
@@ -573,7 +606,7 @@ private fun ScratchInfo(
         }
         Text(
             "幸运刮刮卡",
-            color = Ink,
+            color = Color.White,
             fontSize = 27.sp,
             lineHeight = 33.sp,
             fontWeight = FontWeight.Bold,
@@ -581,7 +614,7 @@ private fun ScratchInfo(
         )
         val items = info?.scratchItems.orEmpty()
         if (items.isNotEmpty()) {
-            Text("可能中奖", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("可能中奖", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -590,20 +623,20 @@ private fun ScratchInfo(
                                 Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.42f))
-                                    .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                     .padding(9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     Modifier.size(28.dp).clip(RoundedCornerShape(9.dp))
-                                        .background(Color(0xFFEFF0F6)),
+                                        .background(Color.White.copy(alpha = 0.10f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         Icons.Rounded.CardGiftcard,
                                         null,
-                                        tint = Color(0xFF7C6AD8),
+                                        tint = Color(0xFFC3B8FF),
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -611,7 +644,7 @@ private fun ScratchInfo(
                                 Column {
                                     Text(
                                         p.name,
-                                        color = Ink,
+                                        color = Color.White,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 2,
@@ -625,7 +658,7 @@ private fun ScratchInfo(
                                             "physical" -> "实物"
                                             else -> "谢谢参与"
                                         },
-                                        color = Ink2,
+                                        color = Color.White.copy(alpha = 0.55f),
                                         fontSize = 9.sp,
                                     )
                                 }
@@ -639,45 +672,46 @@ private fun ScratchInfo(
         if (!loggedIn) {
             Text(
                 "登录后才能刮奖",
-                color = Ink.copy(alpha = 0.55f),
+                color = Color.White.copy(alpha = 0.6f),
                 fontSize = 13.sp,
-                modifier = Modifier.clickable { onLogin() },
+                modifier = Modifier.glassClickable { onLogin() },
             )
         }
-        if (err != null) Text(err, color = Color(0xFFD33A4A), fontSize = 12.5.sp)
+        if (err != null) Text(err, color = Color(0xFFFF8A8A), fontSize = 12.5.sp)
     }
 }
 
 @Composable
-private fun ScratchDetails(info: LotteryInfo?) {
+private fun ScratchDetails(backdrop: Backdrop, info: LotteryInfo?) {
     val cost = info?.scratchCost ?: 1
-    Column(
-        Modifier
+    LiquidGlassBox(
+        backdrop = backdrop,
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .glassEnter(rememberGlassEnter(2), rise = 14.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.82f))
-            .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
+            .glassEnter(rememberGlassEnter(2), rise = 14.dp),
+        style = LiquidGlassStyle.Card,
+        radius = 20.dp,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Info, null, tint = Color(0xFF2C6FD6), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("活动详情", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("完整规则", color = Color(0xFF2C6FD6), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Info, null, tint = Color(0xFF9CC6FF), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("活动详情", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("完整规则", color = Color(0xFF9CC6FF), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "每天首次刮卡免费，之后每张消耗 $cost 张抽奖券。\n" +
+                    "手指在涂层上涂抹，刮开 55% 自动揭晓。\n" +
+                    "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
+                    "奖品随机，理性参与。",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 13.5.sp,
+                lineHeight = 22.sp,
+            )
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "每天首次刮卡免费，之后每张消耗 $cost 张抽奖券。\n" +
-                "手指在银色涂层上涂抹，刮开 55% 自动揭晓。\n" +
-                "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
-                "奖品随机，理性参与。",
-            color = Ink.copy(alpha = 0.82f),
-            fontSize = 13.5.sp,
-            lineHeight = 22.sp,
-        )
     }
 }
 
@@ -701,9 +735,9 @@ private fun ScratchDock(
         Row(
             Modifier
                 .fillMaxWidth()
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color.White.copy(alpha = 0.70f))
+                .background(Color(0xFF0B1018).copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
                 .padding(5.dp),
         ) {
             Row(

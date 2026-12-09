@@ -16,8 +16,14 @@ import android.graphics.RectF
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -74,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,7 +88,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +95,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
@@ -108,8 +117,11 @@ internal val BlueB = Color(0xFF335BCB)
 
 @Composable
 fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
-    BackHandler { onClose() }
+    GamePage(onClose) { close -> BoxPage(session, onNeedLogin, close) }
+}
 
+@Composable
+private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
     var info by remember { mutableStateOf<BoxInfo?>(null) }
     var stage by remember { mutableStateOf<BoxOpened?>(null) }
     var hiddenNo by remember { mutableIntStateOf(-1) }
@@ -120,7 +132,12 @@ fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Un
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val sky = remember { loadAssetBitmap(ctx, "sky.webp") }
-    LightSystemBars()
+    DarkSystemBars()
+    // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
+    val bd = rememberLayerBackdrop {
+        drawRect(Color(0xFF080B14))
+        drawContent()
+    }
 
     DisposableEffect(Unit) {
         WheelSound.init(ctx)
@@ -168,23 +185,30 @@ fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Un
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (sky != null) {
-            Image(
-                bitmap = sky.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF8CC8F0), Color(0xFFEBC9D8)))))
-        }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.16f)),
+        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            if (sky != null) {
+                Image(
+                    bitmap = sky.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF17233C), Color(0xFF0B0F1B)))))
+            }
+            // 深色遮罩：原站那张亮底图在夜里要压下去
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.60f),
+                            Color.Black.copy(alpha = 0.40f),
+                            Color.Black.copy(alpha = 0.72f),
+                        ),
+                    ),
                 ),
-            ),
-        )
+            )
+        }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             AppTopBar(soundOn = soundOn, onBack = onClose, onSound = { soundOn = !soundOn })
@@ -197,38 +221,36 @@ fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Un
             ) {
                 Spacer(Modifier.height(4.dp))
 
-                Column(
-                    Modifier
+                LiquidGlassBox(
+                    backdrop = bd,
+                    modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .shadow(26.dp, RoundedCornerShape(30.dp), clip = false)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0xFFFDFDFF).copy(alpha = 0.96f),
-                                0.45f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
-                                1f to Color(0xFFFBFBFD).copy(alpha = 0.86f),
-                            ),
-                        ),
+                        .glassEnter(rememberGlassEnter(0)),
+                    style = LiquidGlassStyle.Panel,
+                    radius = 30.dp,
+                    surfaceAlphaOverride = 0.10f,
                 ) {
-                    Stage(
-                        info = info,
-                        hiddenNo = hiddenNo,
-                        loading = loading,
-                        sky = sky,
-                        onPick = { openBox(it) },
-                    )
-                    InfoSheet(
-                        info = info,
-                        loggedIn = session != null,
-                        loading = info == null && err == null,
-                        err = err,
-                        onLogin = onNeedLogin,
-                    )
+                    Column {
+                        Stage(
+                            info = info,
+                            hiddenNo = hiddenNo,
+                            loading = loading,
+                            sky = sky,
+                            onPick = { openBox(it) },
+                        )
+                        InfoSheet(
+                            info = info,
+                            loggedIn = session != null,
+                            loading = info == null && err == null,
+                            err = err,
+                            onLogin = onNeedLogin,
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
-                DetailsCard(info)
+                DetailsCard(bd, info)
                 Spacer(Modifier.height(112.dp))
             }
         }
@@ -244,6 +266,7 @@ fun BoxOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Un
         stage?.let { r ->
             ResultOverlay(
                 r = r,
+                backdrop = bd,
                 onDone = {
                     stage = null
                     hiddenNo = -1
@@ -267,6 +290,21 @@ internal fun LightSystemBars() {
     }
 }
 
+/** 玩法页统一深色背景：状态栏/导航栏图标改白色 */
+@Composable
+internal fun DarkSystemBars() {
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        val c = view.context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
+        c?.isAppearanceLightStatusBars = false
+        c?.isAppearanceLightNavigationBars = false
+        onDispose {
+            c?.isAppearanceLightStatusBars = false
+            c?.isAppearanceLightNavigationBars = false
+        }
+    }
+}
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
@@ -283,26 +321,26 @@ internal fun AppTopBar(soundOn: Boolean, onBack: () -> Unit, onSound: () -> Unit
             Modifier
                 .height(40.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .clickable { onBack() }
+                .glassClickable { onBack() }
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = BlueA, modifier = Modifier.size(22.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(4.dp))
-            Text("返回", color = BlueA, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("返回", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.weight(1f))
         Box(
             Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .clickable { onSound() },
+                .glassClickable { onSound() },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 if (soundOn) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
                 contentDescription = "音效",
-                tint = BlueA,
+                tint = Color.White,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -560,8 +598,8 @@ private fun InfoSheet(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.30f),
-                    0.5f to Color.White.copy(alpha = 0.04f),
+                    0f to Color.Black.copy(alpha = 0.30f),
+                    0.5f to Color.Black.copy(alpha = 0.12f),
                     1f to Color.Transparent,
                 ),
             )
@@ -589,7 +627,7 @@ private fun InfoSheet(
 
         Text(
             "潮玩盲盒",
-            color = Ink,
+            color = Color.White,
             fontSize = 27.sp,
             lineHeight = 33.sp,
             fontWeight = FontWeight.Bold,
@@ -597,7 +635,7 @@ private fun InfoSheet(
         )
 
         if (loading) {
-            Text("正在加载…", color = Ink2, fontSize = 13.sp)
+            Text("正在加载…", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
         }
 
         RoundCard(info = info, total = total, left = left)
@@ -605,14 +643,14 @@ private fun InfoSheet(
         if (!loggedIn) {
             Text(
                 "登录后才能拆盲盒",
-                color = Ink.copy(alpha = 0.55f),
+                color = Color.White.copy(alpha = 0.6f),
                 fontSize = 13.sp,
-                modifier = Modifier.clickable { onLogin() },
+                modifier = Modifier.glassClickable { onLogin() },
             )
         }
 
         if (err != null) {
-            Text(err, color = Color(0xFFD33A4A), fontSize = 12.5.sp)
+            Text(err, color = Color(0xFFFF8A8A), fontSize = 12.5.sp)
         }
     }
 }
@@ -626,10 +664,10 @@ internal fun LittlePill(
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (green) Color(0xFFE7F4EC) else Color.White.copy(alpha = 0.64f))
+            .background(if (green) Color(0xFF1B9E63).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.10f))
             .border(
                 1.dp,
-                if (green) Color(0xFF3AA768).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f),
+                if (green) Color(0xFF57D79B).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
                 RoundedCornerShape(999.dp),
             )
             .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -638,13 +676,13 @@ internal fun LittlePill(
         Icon(
             icon,
             null,
-            tint = if (green) Color(0xFF23824F) else Ink,
+            tint = if (green) Color(0xFF7BE8B4) else Color.White.copy(alpha = 0.85f),
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(6.dp))
         Text(
             text,
-            color = if (green) Color(0xFF23824F) else Ink,
+            color = if (green) Color(0xFF7BE8B4) else Color.White.copy(alpha = 0.85f),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -658,26 +696,26 @@ private fun RoundCard(info: BoxInfo?, total: Int, left: Int) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.34f))
-            .border(1.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
             .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 13.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("第 ${info?.roundId?.takeIf { it > 0 } ?: 1} 轮", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("第 ${info?.roundId?.takeIf { it > 0 } ?: 1} 轮", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text("剩 ", color = Ink2, fontSize = 13.sp)
-            Text("$left", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(" / $total 盒", color = Ink2, fontSize = 13.sp)
+            Text("剩 ", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
+            Text("$left", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(" / $total 盒", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
         }
         RoundProgress(progress)
         if (info?.hidden == true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(13.dp))
+                Icon(Icons.Rounded.AutoAwesome, null, tint = Color(0xFFC4A6FF), modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "本轮含隐藏款，拆到才知道是哪一盒",
-                    color = Ink,
+                    color = Color.White.copy(alpha = 0.9f),
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -685,11 +723,11 @@ private fun RoundCard(info: BoxInfo?, total: Int, left: Int) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Lock, null, tint = Ink.copy(alpha = 0.4f), modifier = Modifier.size(13.dp))
+            Icon(Icons.Rounded.Lock, null, tint = Color.White.copy(alpha = 0.4f), modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 "本轮剩余内容不公开，概率见活动规则",
-                color = Ink.copy(alpha = 0.55f),
+                color = Color.White.copy(alpha = 0.55f),
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
             )
@@ -705,7 +743,7 @@ private fun RoundProgress(progress: Float) {
         val y = (h - barH) / 2f
         val r = barH / 2f
         drawRoundRect(
-            color = Color(0xFFDDE3EC),
+            color = Color.White.copy(alpha = 0.16f),
             topLeft = Offset(0f, y),
             size = androidx.compose.ui.geometry.Size(size.width, barH),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
@@ -728,37 +766,38 @@ private fun RoundProgress(progress: Float) {
 }
 
 @Composable
-private fun DetailsCard(info: BoxInfo?) {
+private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?) {
     val cost = info?.cost ?: 1
     val total = info?.total ?: 0
-    Column(
-        Modifier
+    LiquidGlassBox(
+        backdrop = backdrop,
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .glassEnter(rememberGlassEnter(2), rise = 14.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.82f))
-            .border(1.dp, Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
+            .glassEnter(rememberGlassEnter(2), rise = 14.dp),
+        style = LiquidGlassStyle.Card,
+        radius = 20.dp,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Info, null, tint = Color(0xFF2C6FD6), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("活动详情", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("完整规则", color = Color(0xFF2C6FD6), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF2C6FD6), modifier = Modifier.size(14.dp))
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Info, null, tint = Color(0xFF9CC6FF), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("活动详情", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("完整规则", color = Color(0xFF9CC6FF), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF9CC6FF), modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "每轮 $total 个盲盒，拆到哪个全看运气。\n" +
+                    "每拆 1 盒消耗 $cost 张抽奖券，积分和抽奖券直接到账。\n" +
+                    "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
+                    "盒子拆完自动开下一轮，理性消费，量力而行。",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 13.5.sp,
+                lineHeight = 22.sp,
+            )
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "每轮 $total 个盲盒，拆到哪个全看运气。\n" +
-                "每拆 1 盒消耗 $cost 张抽奖券，积分和抽奖券直接到账。\n" +
-                "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
-                "盒子拆完自动开下一轮，理性消费，量力而行。",
-            color = Ink.copy(alpha = 0.82f),
-            fontSize = 13.5.sp,
-            lineHeight = 22.sp,
-        )
     }
 }
 
@@ -779,9 +818,9 @@ private fun Dock(
         Row(
             Modifier
                 .fillMaxWidth()
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color.White.copy(alpha = 0.70f))
+                .background(Color(0xFF0B1018).copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
                 .padding(5.dp),
         ) {
             Row(
@@ -823,109 +862,68 @@ private fun Dock(
 // ------------------------------------------------------------------ 开盒结果
 
 @Composable
-private fun ResultOverlay(r: BoxOpened, onDone: () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
+private fun ResultOverlay(r: BoxOpened, backdrop: Backdrop, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val openBmp = remember { BoxImage.get(ctx, true) }
-    val card = remember { loadAssetBitmap(ctx, "box-inside.webp") }
+    val inside = remember { loadAssetBitmap(ctx, "box-inside.webp") }
     val good = r.kind != "none"
-
-    LaunchedEffect(Unit) { shown = true }
-    val pop = glassPopProgress(shown)
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color(0xFF1D1630).copy(alpha = 0.42f * pop))
-            .clickable(enabled = shown) { onDone() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier
-                .padding(24.dp)
-                .glassPop(pop)
-                .clip(RoundedCornerShape(28.dp))
-                .background(Color(0xFFFBFBFD))
-                .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
-                .clickable { }
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                if (good) "恭喜拆中" else "谢谢参与",
-                color = if (good) Ink else Ink2,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(8.dp))
-            if (openBmp != null) {
-                Image(
-                    bitmap = openBmp.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.width(132.dp),
-                    contentScale = ContentScale.Fit,
-                )
-            } else if (card != null) {
-                Image(bitmap = card.asImageBitmap(), contentDescription = null, modifier = Modifier.size(120.dp))
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                r.name,
-                color = Ink,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            if (r.kind == "physical") {
-                Spacer(Modifier.height(6.dp))
-                Text("实物奖品，截图找客服领取", color = Ink2, fontSize = 12.sp)
-            }
-            if (r.code.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                LightCodeChip(r.code)
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                if (good) "收下" else "再来一个",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .glassClickable { onDone() }
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB)))
-                    .padding(horizontal = 44.dp, vertical = 13.dp),
-            )
-        }
-    }
+    GlassPrizeSheet(
+        backdrop = backdrop,
+        good = good,
+        prizeName = r.name,
+        cardName = r.cardName,
+        code = r.cardContent.ifBlank { r.code },
+        project = r.project,
+        note = if (r.kind == "physical") "实物奖品，截图找客服领取" else null,
+        confirmLabel = if (good) "收下" else "再来一个",
+        onConfirm = onDone,
+        leading = { BoxReveal(openBmp, inside) },
+    )
 }
 
+/** 开箱动效：盒子从下往上浮 + 轻微放大，背后一圈金色光晕呼吸 */
 @Composable
-internal fun LightCodeChip(code: String) {
-    val ctx = LocalContext.current
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFFF0F1F6))
-            .clickable {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("卡密", code))
-                android.widget.Toast.makeText(ctx, "卡密已复制", android.widget.Toast.LENGTH_SHORT).show()
-            }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            code,
-            color = Ink,
-            fontSize = 13.sp,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(190.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text("复制", color = Color(0xFF146FE8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+private fun BoxReveal(openBmp: Bitmap?, inside: Bitmap?) {
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        rise.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow))
+    }
+    val glow by rememberInfiniteTransition(label = "boxGlow").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse),
+        label = "glow",
+    )
+    Box(contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(200.dp)) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(GameGold.copy(alpha = 0.30f * glow), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension / 2f,
+                ),
+                radius = size.minDimension / 2f,
+                center = center,
+            )
+        }
+        val bmp = openBmp ?: inside
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .width(if (openBmp != null) 132.dp else 110.dp)
+                    .graphicsLayer {
+                        val v = rise.value
+                        alpha = v
+                        translationY = (1f - v) * 60f
+                        val s = 0.86f + 0.14f * v
+                        scaleX = s
+                        scaleY = s
+                    },
+            )
+        }
     }
 }
 

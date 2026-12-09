@@ -39,7 +39,10 @@ func (s *Server) registerLottery(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/admin/lottery/prizes/{prize_id}", s.requireAdmin(s.adminLotteryUpdatePrize))
 	m.HandleFunc("DELETE /api/admin/lottery/prizes/{prize_id}", s.requireAdmin(s.adminLotteryDelPrize))
 	m.HandleFunc("GET /api/admin/lottery/cards", s.requireAdmin(s.adminLotteryCards))
+	m.HandleFunc("GET /api/admin/lottery/cards/projects", s.requireAdmin(s.adminLotteryCardProjects))
 	m.HandleFunc("POST /api/admin/lottery/cards", s.requireAdmin(s.adminLotteryImportCards))
+	m.HandleFunc("PATCH /api/admin/lottery/cards/{card_id}", s.requireAdmin(s.adminLotteryUpdateCard))
+	m.HandleFunc("DELETE /api/admin/lottery/cards/{card_id}", s.requireAdmin(s.adminLotteryDelCard))
 	m.HandleFunc("DELETE /api/admin/lottery/cards", s.requireAdmin(s.adminLotteryClearCards))
 	m.HandleFunc("POST /api/admin/lottery/grant", s.requireAdmin(s.adminLotteryGrant))
 	m.HandleFunc("GET /api/admin/lottery/logs", s.requireAdmin(s.adminLotteryLogs))
@@ -64,6 +67,16 @@ func (s *Server) lotteryInit() {
 	}
 	s.lotteryEnsureColumn("lottery_prizes", "is_hidden",
 		"ALTER TABLE lottery_prizes ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0")
+	// 卡密自定义：名称 / 项目（分类）/ 备注；抽奖记录里留一份卡密名称。
+	// 老行 name/project 为空，发奖时用奖品名兜底。
+	s.lotteryEnsureColumn("lottery_cards", "name",
+		"ALTER TABLE lottery_cards ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+	s.lotteryEnsureColumn("lottery_cards", "project",
+		"ALTER TABLE lottery_cards ADD COLUMN project TEXT NOT NULL DEFAULT ''")
+	s.lotteryEnsureColumn("lottery_cards", "note",
+		"ALTER TABLE lottery_cards ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+	s.lotteryEnsureColumn("lottery_logs", "card_name",
+		"ALTER TABLE lottery_logs ADD COLUMN card_name TEXT NOT NULL DEFAULT ''")
 
 	// 空库补默认奖品；老库只有转盘池时再补刮刮乐 / 盲盒池。
 	if s.lotteryCount(s.Store.DB, `SELECT COUNT(*) FROM lottery_prizes`) == 0 {
@@ -391,32 +404,66 @@ func lotteryPickWeighted(prizes []lotteryPrize) (lotteryPrize, error) {
 	return prizes[len(prizes)-1], nil
 }
 
-// lotteryTakeCard 原子取一条未用卡密；没有就返回空串（Python 最多重试 3 次）。
-func lotteryTakeCard(tx *sql.Tx, prizeID, userID int64) (string, error) {
-	for i := 0; i < 3; i++ {
-		var id int64
-		var code string
-		err := tx.QueryRow(
-			`SELECT id, code FROM lottery_cards WHERE prize_id = ? AND used_by = 0 LIMIT 1`, prizeID,
-		).Scan(&id, &code)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		res, err := tx.Exec(
-			`UPDATE lottery_cards SET used_by = ?, used_at = ? WHERE id = ? AND used_by = 0`,
-			userID, lotteryNow(), id,
-		)
-		if err != nil {
-			return "", err
-		}
-		if n, _ := res.RowsAffected(); n == 1 {
-			return code, nil
+// lotteryCard 是发出去的那一条卡密；Name/Project 可能为空（老数据）。
+type lotteryCard struct {
+	Code    string
+	Name    string
+	Project string
+}
+
+// lotteryTakeCard 原子取一条未用卡密（Python 最多重试 3 次）。
+// 先取绑定该奖品的，没有再取通用池（prize_id=0，控制台「卡密管理」直接导入的）。
+func lotteryTakeCard(tx *sql.Tx, prizeID, userID int64) (lotteryCard, error) {
+	pools := []int64{prizeID}
+	if prizeID != 0 {
+		pools = append(pools, 0)
+	}
+	for _, pid := range pools {
+		for i := 0; i < 3; i++ {
+			var id int64
+			var c lotteryCard
+			err := tx.QueryRow(
+				`SELECT id, code, name, project FROM lottery_cards WHERE prize_id = ? AND used_by = 0 LIMIT 1`, pid,
+			).Scan(&id, &c.Code, &c.Name, &c.Project)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return lotteryCard{}, err
+			}
+			res, err := tx.Exec(
+				`UPDATE lottery_cards SET used_by = ?, used_at = ? WHERE id = ? AND used_by = 0`,
+				userID, lotteryNow(), id,
+			)
+			if err != nil {
+				return lotteryCard{}, err
+			}
+			if n, _ := res.RowsAffected(); n == 1 {
+				return c, nil
+			}
 		}
 	}
-	return "", nil
+	return lotteryCard{}, nil
+}
+
+// lotteryCardName 老卡密没名字时用奖品名兜底。
+func lotteryCardName(c lotteryCard, prize lotteryPrize) string {
+	if n := strings.TrimSpace(c.Name); n != "" {
+		return n
+	}
+	return prize.Name
+}
+
+// lotteryLogCardName 只有真的发出卡密时才记卡密名。
+func lotteryLogCardName(c lotteryCard, prize lotteryPrize, kind string) string {
+	if kind != "card" || c.Code == "" {
+		return ""
+	}
+	return lotteryCardName(c, prize)
+}
+
+func lotteryCardProject(c lotteryCard) string {
+	return strings.TrimSpace(c.Project)
 }
 
 // lotteryMaskNick 等价 Python _mask_nick。
@@ -591,6 +638,7 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 	t := lotteryNow()
 
 	var prize lotteryPrize
+	var card lotteryCard
 	var kind, code string
 	var value int64
 	var index, points, tickets int64
@@ -626,13 +674,14 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 		}
 		value = picked.Value
 		if kind == "card" {
-			code, err = lotteryTakeCard(tx, picked.ID, u.ID)
+			card, err = lotteryTakeCard(tx, picked.ID, u.ID)
 			if err != nil {
 				return err
 			}
-			if code == "" {
+			if card.Code == "" {
 				kind, value = "none", 0
 			}
+			code = card.Code
 		}
 
 		// 原子扣费：并发抽奖不会扣穿。
@@ -664,9 +713,9 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, created_at)`+
-				` VALUES (?,?,?,?,?,?,?)`,
-			u.ID, mode, prize.Name, kind, value, cost, t,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?)`,
+			u.ID, mode, prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), t,
 		); err != nil {
 			return err
 		}
@@ -686,6 +735,8 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 		"ok": true,
 		"prize": map[string]any{
 			"id": prize.ID, "name": prize.Name, "kind": kind, "value": value, "code": code,
+			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
+			"project": lotteryCardProject(card),
 		},
 		"index":   index,
 		"points":  points,
@@ -700,6 +751,7 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 	t := lotteryNow()
 
 	var prize lotteryPrize
+	var card lotteryCard
 	var kind, code string
 	var value int64
 	var freeAvailable bool
@@ -748,13 +800,14 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 		}
 		value = picked.Value
 		if kind == "card" {
-			code, err = lotteryTakeCard(tx, picked.ID, u.ID)
+			card, err = lotteryTakeCard(tx, picked.ID, u.ID)
 			if err != nil {
 				return err
 			}
-			if code == "" {
+			if card.Code == "" {
 				kind, value = "none", 0
 			}
+			code = card.Code
 		}
 		switch kind {
 		case "points":
@@ -771,9 +824,9 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, created_at)`+
-				` VALUES (?,?,?,?,?,?,?)`,
-			u.ID, "scratch", prize.Name, kind, value, cost, t,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?)`,
+			u.ID, "scratch", prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), t,
 		); err != nil {
 			return err
 		}
@@ -787,6 +840,8 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 		"ok": true,
 		"prize": map[string]any{
 			"id": prize.ID, "name": prize.Name, "kind": kind, "value": value, "code": code,
+			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
+			"project": lotteryCardProject(card),
 		},
 		"free":    freeAvailable,
 		"cost":    cost,
@@ -974,6 +1029,7 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 	t := lotteryNow()
 
 	var round lotteryBoxRound
+	var card lotteryCard
 	var prizeName, kind, code string
 	var value int64
 	var left, points, tickets int64
@@ -1019,13 +1075,14 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 		}
 		value = slotValue
 		if kind == "card" {
-			code, err = lotteryTakeCard(tx, slotPrizeID, u.ID)
+			card, err = lotteryTakeCard(tx, slotPrizeID, u.ID)
 			if err != nil {
 				return err
 			}
-			if code == "" {
+			if card.Code == "" {
 				kind, value = "none", 0
 			}
+			code = card.Code
 		}
 		switch kind {
 		case "points":
@@ -1042,9 +1099,10 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, created_at)`+
-				` VALUES (?,?,?,?,?,?,?)`,
-			u.ID, "box", prizeName, kind, value, cost, t,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?)`,
+			u.ID, "box", prizeName, kind, value, cost,
+			lotteryLogCardName(card, lotteryPrize{Name: prizeName}, kind), t,
 		); err != nil {
 			return err
 		}
@@ -1060,6 +1118,8 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 		"no": in.No,
 		"prize": map[string]any{
 			"name": prizeName, "kind": kind, "value": value, "code": code,
+			"card_name": lotteryLogCardName(card, lotteryPrize{Name: prizeName}, kind), "card_content": code,
+			"project": lotteryCardProject(card),
 		},
 		"hidden":  round.Hidden != 0,
 		"left":    left,
@@ -1272,7 +1332,7 @@ func (s *Server) adminLotteryLogs(w http.ResponseWriter, r *http.Request) {
 	offset := lotteryIntQuery(r, "offset", 0, 0, 1<<62)
 	total := s.lotteryCount(s.Store.DB, `SELECT COUNT(*) FROM lottery_logs`)
 	rows, err := s.Store.DB.Query(
-		`SELECT l.id, l.user_id, l.mode, l.prize_name, l.kind, l.value, l.cost, l.created_at, u.email, u.nick`+
+		`SELECT l.id, l.user_id, l.mode, l.prize_name, l.kind, l.value, l.cost, l.card_name, l.created_at, u.email, u.nick`+
 			` FROM lottery_logs l JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT ? OFFSET ?`,
 		limit, offset,
 	)
@@ -1284,14 +1344,15 @@ func (s *Server) adminLotteryLogs(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, userID, value, cost int64
-		var mode, prizeName, kind, createdAt, email, nick string
-		if err := rows.Scan(&id, &userID, &mode, &prizeName, &kind, &value, &cost, &createdAt, &email, &nick); err != nil {
+		var mode, prizeName, kind, cardName, createdAt, email, nick string
+		if err := rows.Scan(&id, &userID, &mode, &prizeName, &kind, &value, &cost, &cardName, &createdAt, &email, &nick); err != nil {
 			fail(w, http.StatusInternalServerError, "读取记录失败")
 			return
 		}
 		items = append(items, map[string]any{
 			"id": id, "user_id": userID, "mode": mode, "prize_name": prizeName,
-			"kind": kind, "value": value, "cost": cost, "created_at": createdAt,
+			"card_name": cardName,
+			"kind":      kind, "value": value, "cost": cost, "created_at": createdAt,
 			"email": email, "nick": nick,
 		})
 	}
@@ -1304,34 +1365,148 @@ func (s *Server) adminLotteryLogs(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- 后台：卡密池
 
-func (s *Server) adminLotteryCards(w http.ResponseWriter, r *http.Request) {
-	prizeID, ok := lotteryIntParam(r, "prize_id")
-	if !ok {
-		fail(w, http.StatusBadRequest, "参数不合法")
-		return
+// lotteryMaskCode 前面留 4 位，其余打码；短卡密整条打码。
+func lotteryMaskCode(code string) string {
+	r := []rune(code)
+	if len(r) <= 4 {
+		return "****"
 	}
-	unused := s.lotteryCount(s.Store.DB,
-		`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by=0`, prizeID)
-	used := s.lotteryCount(s.Store.DB,
-		`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by!=0`, prizeID)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "prize_id": prizeID, "unused": unused, "used": used,
-	})
+	return string(r[:4]) + "****"
 }
 
+// adminLotteryCards 带 prize_id 时回老版的用量统计，否则分页列卡密。
+func (s *Server) adminLotteryCards(w http.ResponseWriter, r *http.Request) {
+	prizeID, hasPrize := lotteryIntParam(r, "prize_id")
+	if hasPrize {
+		unused := s.lotteryCount(s.Store.DB,
+			`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by=0`, prizeID)
+		used := s.lotteryCount(s.Store.DB,
+			`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by!=0`, prizeID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "prize_id": prizeID, "unused": unused, "used": used,
+		})
+		return
+	}
+
+	q := r.URL.Query()
+	cond := []string{"1=1"}
+	args := make([]any, 0, 6)
+	if p := strings.TrimSpace(q.Get("project")); p != "" {
+		cond = append(cond, "c.project = ?")
+		args = append(args, p)
+	}
+	switch q.Get("status") {
+	case "unused":
+		cond = append(cond, "c.used_by = 0")
+	case "used":
+		cond = append(cond, "c.used_by != 0")
+	}
+	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
+		like := "%" + kw + "%"
+		cond = append(cond, "(c.name LIKE ? OR c.project LIKE ? OR c.code LIKE ?)")
+		args = append(args, like, like, like)
+	}
+	where := strings.Join(cond, " AND ")
+	limit := lotteryIntQuery(r, "limit", 50, 1, 500)
+	offset := lotteryIntQuery(r, "offset", 0, 0, 1<<62)
+	total := s.lotteryCount(s.Store.DB, `SELECT COUNT(*) FROM lottery_cards c WHERE `+where, args...)
+
+	rows, err := s.Store.DB.Query(
+		`SELECT c.id, c.prize_id, c.name, c.project, c.note, c.code, c.used_by, c.used_at, c.created_at,`+
+			` u.nick, u.email FROM lottery_cards c LEFT JOIN users u ON u.id = c.used_by`+
+			` WHERE `+where+` ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...,
+	)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取卡密失败")
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, prizeID, usedBy int64
+		var name, project, note, code, usedAt, createdAt string
+		var nick, email sql.NullString
+		if err := rows.Scan(&id, &prizeID, &name, &project, &note, &code, &usedBy,
+			&usedAt, &createdAt, &nick, &email); err != nil {
+			fail(w, http.StatusInternalServerError, "读取卡密失败")
+			return
+		}
+		usedNick := ""
+		if usedBy != 0 {
+			usedNick = nick.String
+			if usedNick == "" {
+				usedNick = strings.SplitN(email.String, "@", 2)[0]
+			}
+		}
+		items = append(items, map[string]any{
+			"id": id, "prize_id": prizeID, "name": name, "project": project, "note": note,
+			"code_masked": lotteryMaskCode(code), "used_by": usedBy, "used_at": usedAt,
+			"used_nick": usedNick, "created_at": createdAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		fail(w, http.StatusInternalServerError, "读取卡密失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "total": total, "items": items})
+}
+
+func (s *Server) adminLotteryCardProjects(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Store.DB.Query(
+		`SELECT DISTINCT project FROM lottery_cards WHERE project != '' ORDER BY project`)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取项目失败")
+		return
+	}
+	defer rows.Close()
+	items := make([]string, 0, 8)
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			fail(w, http.StatusInternalServerError, "读取项目失败")
+			return
+		}
+		items = append(items, p)
+	}
+	if err := rows.Err(); err != nil {
+		fail(w, http.StatusInternalServerError, "读取项目失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
+// adminLotteryImportCards 两种入参：
+// 新：{name, project, note, lines[]}（prize_id 可选，0 表示进通用池）；
+// 老：{prize_id, text}（控制台奖品页用）。
 func (s *Server) adminLotteryImportCards(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		PrizeID int64  `json:"prize_id"`
-		Text    string `json:"text"`
+		PrizeID int64    `json:"prize_id"`
+		Text    string   `json:"text"`
+		Name    string   `json:"name"`
+		Project string   `json:"project"`
+		Note    string   `json:"note"`
+		Lines   []string `json:"lines"`
 	}
-	if err := lotteryDecode(r, &in); err != nil || len([]rune(in.Text)) < 1 || len([]rune(in.Text)) > 200_000 {
+	if err := lotteryDecode(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, "参数不合法")
 		return
 	}
+	name := strings.TrimSpace(in.Name)
+	project := strings.TrimSpace(in.Project)
+	raw := in.Lines
+	if len(raw) == 0 && in.Text != "" {
+		if len([]rune(in.Text)) > 200_000 {
+			fail(w, http.StatusBadRequest, "一次导入的内容太多了")
+			return
+		}
+		raw = strings.Split(in.Text, "\n")
+	}
+
 	seen := map[string]bool{}
 	codes := make([]string, 0, 16)
-	for _, raw := range strings.Split(in.Text, "\n") {
-		code := lotteryStripSpace(strings.TrimSuffix(raw, "\r"))
+	for _, line := range raw {
+		code := lotteryStripSpace(strings.TrimSuffix(line, "\r"))
 		if code == "" || seen[code] {
 			continue
 		}
@@ -1342,24 +1517,32 @@ func (s *Server) adminLotteryImportCards(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusBadRequest, "没有识别到卡密")
 		return
 	}
+	if len([]rune(name)) > 40 || len([]rune(project)) > 40 || len([]rune(in.Note)) > 200 || len(codes) > 5000 {
+		fail(w, http.StatusBadRequest, "名称/项目/备注太长，或一次导入超过 5000 条")
+		return
+	}
 
 	added := int64(0)
 	var unused int64
 	err := s.lotteryTx(func(tx *sql.Tx) error {
-		var n int64
-		if err := tx.QueryRow(
-			`SELECT COUNT(*) FROM lottery_prizes WHERE id=? AND kind='card'`, in.PrizeID,
-		).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			return lotteryErrorf(http.StatusBadRequest, "这个奖品不是卡密类型")
+		if in.PrizeID != 0 {
+			var n int64
+			if err := tx.QueryRow(
+				`SELECT COUNT(*) FROM lottery_prizes WHERE id=? AND kind='card'`, in.PrizeID,
+			).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return lotteryErrorf(http.StatusBadRequest, "这个奖品不是卡密类型")
+			}
 		}
 		t := lotteryNow()
 		for _, code := range codes {
+			// code 全库唯一：同名同项目重复、跨项目重复都会被 OR IGNORE 跳过。
 			res, err := tx.Exec(
-				`INSERT OR IGNORE INTO lottery_cards(prize_id, code, created_at) VALUES (?,?,?)`,
-				in.PrizeID, code, t,
+				`INSERT OR IGNORE INTO lottery_cards(prize_id, code, name, project, note, created_at)`+
+					` VALUES (?,?,?,?,?,?)`,
+				in.PrizeID, code, name, project, strings.TrimSpace(in.Note), t,
 			)
 			if err != nil {
 				return err
@@ -1367,8 +1550,12 @@ func (s *Server) adminLotteryImportCards(w http.ResponseWriter, r *http.Request)
 			c, _ := res.RowsAffected()
 			added += c
 		}
-		unused = s.lotteryCount(tx,
-			`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by=0`, in.PrizeID)
+		if in.PrizeID != 0 {
+			unused = s.lotteryCount(tx,
+				`SELECT COUNT(*) FROM lottery_cards WHERE prize_id=? AND used_by=0`, in.PrizeID)
+		} else {
+			unused = s.lotteryCount(tx, `SELECT COUNT(*) FROM lottery_cards WHERE used_by=0`)
+		}
 		return nil
 	})
 	if !lotteryReplyErr(w, err) {
@@ -1377,6 +1564,94 @@ func (s *Server) adminLotteryImportCards(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "added": added, "duplicated": int64(len(codes)) - added, "unused": unused,
 	})
+}
+
+func (s *Server) adminLotteryUpdateCard(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("card_id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "参数不合法")
+		return
+	}
+	var in struct {
+		Name    *string `json:"name"`
+		Project *string `json:"project"`
+		Note    *string `json:"note"`
+	}
+	if err := lotteryDecode(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, "参数不合法")
+		return
+	}
+	sets := make([]string, 0, 3)
+	args := make([]any, 0, 4)
+	if in.Name != nil {
+		if n := strings.TrimSpace(*in.Name); len([]rune(n)) <= 40 {
+			sets = append(sets, "name = ?")
+			args = append(args, n)
+		} else {
+			fail(w, http.StatusBadRequest, "名称最长 40 字")
+			return
+		}
+	}
+	if in.Project != nil {
+		if p := strings.TrimSpace(*in.Project); len([]rune(p)) <= 40 {
+			sets = append(sets, "project = ?")
+			args = append(args, p)
+		} else {
+			fail(w, http.StatusBadRequest, "项目最长 40 字")
+			return
+		}
+	}
+	if in.Note != nil {
+		if n := strings.TrimSpace(*in.Note); len([]rune(n)) <= 200 {
+			sets = append(sets, "note = ?")
+			args = append(args, n)
+		} else {
+			fail(w, http.StatusBadRequest, "备注最长 200 字")
+			return
+		}
+	}
+	if len(sets) == 0 {
+		fail(w, http.StatusBadRequest, "没有要修改的字段")
+		return
+	}
+	args = append(args, id)
+	res, err := s.Store.DB.Exec(`UPDATE lottery_cards SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "保存失败")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		fail(w, http.StatusNotFound, "卡密不存在")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) adminLotteryDelCard(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("card_id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "参数不合法")
+		return
+	}
+	var usedBy int64
+	err = s.Store.DB.QueryRow(`SELECT used_by FROM lottery_cards WHERE id = ?`, id).Scan(&usedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound, "卡密不存在")
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "删除失败")
+		return
+	}
+	if usedBy != 0 {
+		fail(w, http.StatusConflict, "已经发出去的卡密不能删除")
+		return
+	}
+	if _, err := s.Store.DB.Exec(`DELETE FROM lottery_cards WHERE id = ?`, id); err != nil {
+		fail(w, http.StatusInternalServerError, "删除失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) adminLotteryClearCards(w http.ResponseWriter, r *http.Request) {

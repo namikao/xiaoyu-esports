@@ -56,6 +56,7 @@ const menus = [
   { path: '/service', label: '客服' },
   { path: '/users', label: '用户管理' },
   { path: '/lottery', label: '抽奖' },
+  { path: '/cards', label: '卡密管理' },
   { path: '/lottery-logs', label: '抽奖记录' },
   { path: '/version', label: '版本更新' },
   { path: '/redeems', label: '兑换码' },

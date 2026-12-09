@@ -28,7 +28,12 @@
               <a-tag size="small" :color="modeColor(record.mode)">{{ modeText(record.mode) }}</a-tag>
             </template>
           </a-table-column>
-          <a-table-column title="中奖 / 兑换" data-index="prize_name" />
+          <a-table-column title="中奖 / 兑换">
+            <template #cell="{ record }">
+              <div>{{ record.prize_name }}</div>
+              <div v-if="record.card_name" class="xy-sub">卡密 · {{ record.card_name }}</div>
+            </template>
+          </a-table-column>
           <a-table-column title="消耗" data-index="cost" :width="80" />
           <a-table-column title="时间" data-index="created_at" :width="170" />
         </template>
