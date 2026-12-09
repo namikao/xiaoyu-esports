@@ -1023,7 +1023,7 @@ private fun ChatScaffold(
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = entered,
                     modifier = Modifier.fillMaxSize(),
                     enter = fadeIn(tween(260, delayMillis = 40)) +
@@ -1063,7 +1063,7 @@ private fun ChatScaffold(
                         }
                     }
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = loaded && messages.isEmpty(),
                     modifier = Modifier.fillMaxSize(),
                     enter = fadeIn(tween(420, delayMillis = 120)),
