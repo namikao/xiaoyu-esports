@@ -233,7 +233,7 @@ Agent: <工具名> <模型>
 | IP | `189.105.81.196`（RainYun，**小雨电竞专用**；旧机 `154.12.60.125` 已停用） |
 | SSH | `ssh root@189.105.81.196`，端口 22 |
 | SSH 密码 | 见 `.secrets.local.md`（不入库，向浪颜要） |
-| 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`） |
+| 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`）；**源码在仓库 `backend/`，与线上同源** |
 | 服务名 | `211-backend`（systemd，开机自启、崩溃重启） |
 | 端口 | 8080 |
 | 后台面板 | `http://189.105.81.196:8080/admin`，管理密码见 `.secrets.local.md` |
@@ -307,13 +307,17 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 “可能中奖”列表都在 `ScratchScreen.kt`。奖品池由后端 `/api/v1/lottery` 的 `scratch.items` 返回。
 刮开阈值 55%，涂层用 Compose `BlendMode.Clear` 擦除；不要再改回旧的深色卡面。
 
-### 后端文件结构（FastAPI 已拆模块）
+### 后端文件结构（仓库 `backend/`，详见 backend/README.md）
 
 - `app.py`：启动、鉴权、公告、Start 模块、App 配置、反馈、后台管理、静态页。
 - `lottery_api.py`：转盘 / 刮刮乐 / 盲盒 / 兑换码及对应后台接口。
 - `service_api.py`：客服私信、已读回执、S3 聊天归档、客服后台。
+- `module_apk.py` + `module_apk_assets/`：运营模块 APK 生成（`module.keystore` 不入库）。
+- `static/admin.html`：旧管理后台 `:8080/admin`；新控制台在 `console/`。
 - 路由模块从 `app.py` 导入 `db`、`now_iso`、`require_admin`、`require_user` 等工具，`app.py` 末尾 `include_router`。
-- 部署时必须把 `app.py`、`lottery_api.py`、`service_api.py` 一起 scp 到 `/opt/211-backend`，否则启动会 ImportError。
+- 部署：`export XY_PASS=...; bash backend/scripts/deploy.sh`（会语法检查、scp、重启、确认 active）。
+- **`ADMIN_PASSWORD` 没有默认值**，线上靠 systemd 的 `Environment=ADMIN_PASSWORD=...`；本地跑必须先 export。
+- 部署时 `app.py`、`lottery_api.py`、`service_api.py` 必须一起传，否则启动会 ImportError。
 
 ### 内置更新（1.0.1 起）
 
