@@ -318,6 +318,9 @@ object Api {
             hidden = o.optBoolean("hidden"),
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            cardName = p.optString("card_name"),
+            cardContent = p.optString("card_content"),
+            project = p.optString("project"),
         )
     }
 
@@ -355,6 +358,9 @@ object Api {
             cost = o.optInt("cost"),
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            cardName = p.optString("card_name"),
+            cardContent = p.optString("card_content"),
+            project = p.optString("project"),
         )
     }
 
@@ -373,6 +379,9 @@ object Api {
             code = p.optString("code"),
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            cardName = p.optString("card_name"),
+            cardContent = p.optString("card_content"),
+            project = p.optString("project"),
         )
     }
 
@@ -565,6 +574,10 @@ data class LotteryScratch(
     val cost: Int,
     val points: Int,
     val tickets: Int,
+    // 后端 new：卡名 / 卡密正文 / 归属项目，可能为空
+    val cardName: String = "",
+    val cardContent: String = "",
+    val project: String = "",
 )
 
 data class LotteryCheckin(val reward: Int, val points: Int)
@@ -584,6 +597,10 @@ data class LotteryResult(
     val code: String = "",
     val points: Int,
     val tickets: Int,
+    // 后端 new：卡名 / 卡密正文 / 归属项目，可能为空
+    val cardName: String = "",
+    val cardContent: String = "",
+    val project: String = "",
 )
 
 data class BoxSlot(
@@ -616,4 +633,8 @@ data class BoxOpened(
     val hidden: Boolean,
     val points: Int,
     val tickets: Int,
+    // 后端 new：卡名 / 卡密正文 / 归属项目，可能为空
+    val cardName: String = "",
+    val cardContent: String = "",
+    val project: String = "",
 )

@@ -1,5 +1,8 @@
 package com.example.kernelsustyleuikit.app211
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -17,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +40,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,10 +71,12 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -91,8 +99,11 @@ private val InkBg = Color(0xFF070A12)
 
 @Composable
 fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
-    BackHandler { onClose() }
+    GamePage(onClose) { close -> LotteryPage(session, onNeedLogin, close) }
+}
 
+@Composable
+private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
     var info by remember { mutableStateOf<LotteryInfo?>(null) }
     var mode by remember { mutableStateOf("free") }
     var spinning by remember { mutableStateOf(false) }
@@ -208,6 +219,7 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                     title = "免费 · 积分",
                     sub = "每次 ${info?.free?.cost ?: 0} 积分",
                     selected = mode == "free",
+                    index = 1,
                     backdrop = bd,
                     modifier = Modifier.weight(1f),
                 ) { if (!spinning) mode = "free" }
@@ -215,6 +227,7 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
                     title = "收费 · 抽奖券",
                     sub = "每次 ${info?.paid?.cost ?: 0} 张券",
                     selected = mode == "paid",
+                    index = 2,
                     backdrop = bd,
                     modifier = Modifier.weight(1f),
                 ) { if (!spinning) mode = "paid" }
@@ -226,7 +239,10 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
             Spacer(Modifier.weight(1f))
 
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.glassEnter(rememberGlassEnter(3), rise = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Wheel(
                         items = wheel?.items ?: emptyList(),
                         rotation = { rotation.value },
@@ -279,7 +295,17 @@ fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -
         }
 
         result?.let { r ->
-            ResultDialog(r, bd) { result = null }
+            GlassPrizeSheet(
+                backdrop = bd,
+                good = r.kind != "none",
+                prizeName = r.name,
+                cardName = r.cardName,
+                code = r.cardContent.ifBlank { r.code },
+                project = r.project,
+                note = if (r.kind == "physical") "实物奖品，截图找客服领取" else null,
+                confirmLabel = "收下",
+                onConfirm = { result = null },
+            )
         }
 
     }
@@ -344,7 +370,7 @@ private fun LoginPrompt(onNeedLogin: () -> Unit) {
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
-                .clickable { onNeedLogin() }
+                .glassClickable { onNeedLogin() }
                 .padding(horizontal = 24.dp, vertical = 10.dp),
         )
     }
@@ -355,6 +381,7 @@ private fun ModeChip(
     title: String,
     sub: String,
     selected: Boolean,
+    index: Int,
     backdrop: Backdrop,
     modifier: Modifier,
     onClick: () -> Unit,
@@ -362,6 +389,7 @@ private fun ModeChip(
     LiquidGlassCard(
         backdrop = backdrop,
         modifier = modifier,
+        index = index,
         radius = 16.dp,
         surfaceAlphaOverride = if (selected) 0.24f else 0.08f,
         onClick = onClick,
@@ -556,71 +584,226 @@ private fun Wheel(
     }
 }
 
-@Composable
-private fun ResultDialog(r: LotteryResult, backdrop: Backdrop, onClose: () -> Unit) {
-    val good = r.kind != "none"
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val pop = glassPopProgress(shown)
+// ------------------------------------------------------------------ 共用外壳
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.62f * pop))
-            .clickable { onClose() },
-        contentAlignment = Alignment.Center,
+internal val GameGold = Color(0xFFFFD35C)
+
+/**
+ * 三个玩法页共用的空壳：只管返回键，进出动画统一由 MainTabs 的 [LotteryOverlayPop] 播
+ * （两边都做会退两段，页面自己再等一截只会拖慢）。
+ */
+@Composable
+internal fun GamePage(onClose: () -> Unit, content: @Composable (close: () -> Unit) -> Unit) {
+    BackHandler(onBack = onClose)
+    content(onClose)
+}
+
+/** 结果弹层入场：scale 0.9 → 1 + 淡入 */
+internal fun Modifier.resultPop(p: Float): Modifier = this.graphicsLayer {
+    val v = p.coerceIn(0f, 1f)
+    alpha = v
+    val s = 0.9f + 0.1f * v
+    scaleX = s
+    scaleY = s
+}
+
+/**
+ * 卡密块：卡名（小字）+ 卡密正文（等宽、可选中）。
+ * 后端字段可能为空，任一为空就整段不渲染。
+ */
+@Composable
+internal fun CardSecretBlock(
+    cardName: String,
+    code: String,
+    modifier: Modifier = Modifier,
+    onLight: Boolean = false,
+) {
+    if (cardName.isBlank() && code.isBlank()) return
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        LiquidGlassCard(
-            backdrop = backdrop,
-            modifier = Modifier
-                .padding(28.dp)
-                .widthIn(max = 380.dp)
-                .glassPop(pop)
-                .clickable { },
-            style = LiquidGlassStyle.Panel,
-            radius = 24.dp,
-            surfaceAlphaOverride = 0.16f,
-        ) {
-            Column(
-                Modifier.padding(horizontal = 32.dp, vertical = 26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+        if (cardName.isNotBlank()) {
+            Text(
+                cardName,
+                color = if (onLight) Color(0xFF8A6A12) else GameGold,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        if (code.isNotBlank()) {
+            SelectionContainer {
                 Text(
-                    if (good) "✦ 恭喜中奖 ✦" else "再接再厉",
-                    color = if (good) Golden else Color.White.copy(alpha = 0.65f),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    r.name,
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Black,
+                    code,
+                    color = if (onLight) Color(0xFF1D1D1F) else Color.White,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    letterSpacing = 0.6.sp,
                     textAlign = TextAlign.Center,
-                )
-                if (r.kind == "physical") {
-                    Spacer(Modifier.height(8.dp))
-                    Text("实物奖品，截图找客服领取", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
-                }
-                if (r.code.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    CodeChip(r.code)
-                }
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "收下",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .glassClickable { onClose() }
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
-                        .padding(horizontal = 34.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (onLight) Color.White.copy(alpha = 0.55f)
+                            else Color.Black.copy(alpha = 0.28f)
+                        )
+                        .border(
+                            1.dp,
+                            if (onLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
         }
     }
 }
 
+/** 一键复制：按下回弹；成功后变勾 +「已复制」，1.5s 复原 */
+@Composable
+internal fun CopyCodeButton(code: String, modifier: Modifier = Modifier) {
+    if (code.isBlank()) return
+    val ctx = LocalContext.current
+    var done by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(done) {
+        if (done) {
+            delay(1500)
+            done = false
+        }
+    }
+    Row(
+        modifier
+            .glassClickable {
+                runCatching {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("卡密", code))
+                }
+                done = true
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (done) Brush.horizontalGradient(listOf(Color(0xFF2FBF7A), Color(0xFF1B9E63)))
+                else Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF)))
+            )
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            if (done) "已复制" else "复制卡密",
+            color = Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/**
+ * 结果弹层（转盘 / 盲盒共用）：玻璃面 + 0.9 缩放淡入。
+ * 结构：奖品名 → 卡名 + 卡密（等宽可选中）→ 一键复制 → 收下。
+ */
+@Composable
+internal fun GlassPrizeSheet(
+    backdrop: Backdrop?,
+    good: Boolean,
+    prizeName: String,
+    cardName: String = "",
+    code: String = "",
+    project: String = "",
+    note: String? = null,
+    confirmLabel: String = "收下",
+    onConfirm: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val pop = glassPopProgress(shown)
+    // 后端在卡没单独命名时会回奖品名，重了就别重复显示
+    val cardLabel = if (cardName == prizeName) "" else cardName
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.66f * pop))
+            .clickable { onConfirm() },
+        contentAlignment = Alignment.Center,
+    ) {
+        LiquidGlassBox(
+            backdrop = backdrop,
+            modifier = Modifier
+                .padding(26.dp)
+                .widthIn(max = 380.dp)
+                .resultPop(pop)
+                .clickable { },
+            style = LiquidGlassStyle.Panel,
+            radius = 26.dp,
+            surfaceAlphaOverride = 0.14f,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (good) "✦ 恭喜中奖 ✦" else "再接再厉",
+                    color = if (good) GameGold else Color.White.copy(alpha = 0.6f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (leading != null) {
+                    Spacer(Modifier.height(10.dp))
+                    leading()
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    prizeName,
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                )
+                if (project.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(project, color = Color.White.copy(alpha = 0.5f), fontSize = 11.5.sp)
+                }
+                if (note != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        note,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                if (cardLabel.isNotBlank() || code.isNotBlank()) {
+                    Spacer(Modifier.height(16.dp))
+                    CardSecretBlock(cardName = cardLabel, code = code, modifier = Modifier.fillMaxWidth())
+                    if (code.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        CopyCodeButton(code, Modifier.fillMaxWidth())
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    confirmLabel,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .glassClickable { onConfirm() }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
+                        .padding(horizontal = 36.dp, vertical = 11.dp),
+                )
+            }
+        }
+    }
+}
