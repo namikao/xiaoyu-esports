@@ -15,6 +15,9 @@
 - **服务器已迁到 `189.105.81.196`**（RainYun，小雨电竞专用），旧机 `154.12.60.125` 停用。
   App 代码、控制台、文档里的地址都已换成新 IP；8080 / 8081 健康检查返回 200。
 - 服务器上的服务：`211-backend`（:8080，历史名字，别改）、`xiaoyu-console`（:8081）、构建环境 `/opt/build211`。
+- **2026-12-09 起两个服务都跑 Go 二进制**：`/opt/211-backend/xiaoyu-backend`、`/opt/xiaoyu-console/xiaoyu-console`，源码在 `backend-go/`。Python 版留在 `backend/` 只作回滚。
+- 控制台登录：`xiaoyu` / 密码见 `.secrets.local.md`；反代靠 `SERVICE_KEY`，两个服务必须一致。
+- 编译走 GitHub Actions（`.github/workflows/backend.yml`），不再本地编。
 - **后端源码和旧管理后台（`static/admin.html`）已入库**，在 `backend/`，与线上同源；部署用 `backend/scripts/deploy.sh`。
 - **CI**：`.github/workflows/build.yml`。PR / push 跑 `assembleDebug`；手动 Run 出签名 release。**4 个签名 Secrets 已配好**，可以直接出正式包。
 - **版本以仓库 `build.gradle.kts` 为准**（与线上一致）。线上那版的球球排行源码（QiuqiuApi / QiuqiuScreen / assets/qiuqiu）已经补进仓库。

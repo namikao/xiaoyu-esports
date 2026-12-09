@@ -14,10 +14,6 @@
         </div>
       </div>
       <div class="hero-side">
-        <a-radio-group v-model="appName" type="button" size="small" @change="load">
-          <a-radio value="xiaoyu">小雨电竞</a-radio>
-          <a-radio value="211">211 电竞</a-radio>
-        </a-radio-group>
         <a-button type="primary" :loading="saving" @click="save">保存并发布 v{{ ver + 1 }}</a-button>
       </div>
     </div>

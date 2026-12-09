@@ -233,8 +233,8 @@ Agent: <工具名> <模型>
 | IP | `189.105.81.196`（RainYun，**小雨电竞专用**；旧机 `154.12.60.125` 已停用） |
 | SSH | `ssh root@189.105.81.196`，端口 22 |
 | SSH 密码 | 见 `.secrets.local.md`（不入库，向浪颜要） |
-| 后端目录 | `/opt/211-backend`（`app.py`、`static/admin.html`、`data/211.db`、`.venv`）；**源码在仓库 `backend/`，与线上同源** |
-| 服务名 | `211-backend`（systemd，开机自启、崩溃重启） |
+| 后端目录 | `/opt/211-backend`（`xiaoyu-backend`、`data/211.db`、`.venv`）；**Go 源码在仓库 `backend-go/`，Python 版在 `backend/` 仅作回滚备份** |
+| 服务名 | `211-backend`（systemd，**2026-12-09 起跑 Go 二进制** `/opt/211-backend/xiaoyu-backend`；Python 版 `app.py` 留作回滚） |
 | 端口 | 8080 |
 | 后台 | 只用 `http://189.105.81.196:8081/`（控制台）；`:8080/admin` 已下线，访问会 302 跳到这里 |
 | API 文档 | `http://189.105.81.196:8080/openapi.json` |
