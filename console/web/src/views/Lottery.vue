@@ -5,6 +5,7 @@
         <h2 class="xy-title">抽奖配置</h2>
         <p class="xy-sub">
           免费盘扣积分，收费盘扣抽奖券；扇区大小按权重计算，点扇区或列表行直接编辑奖品。
+          卡密类奖品只选卡密池，卡密内容统一在「卡密管理」导入。
         </p>
       </div>
       <a-space wrap>
@@ -116,6 +117,17 @@
                 <template v-else>{{ record.value }}</template>
               </template>
             </a-table-column>
+            <a-table-column title="卡密池" :width="200">
+              <template #cell="{ record }">
+                <template v-if="record.kind === 'card'">
+                  <div v-if="record.pool_name">
+                    {{ record.pool_name }}<span v-if="record.pool_project" class="xy-sub"> · {{ record.pool_project }}</span>
+                  </div>
+                  <div v-else class="warn">未绑定卡密池，抽中会从通用池取</div>
+                </template>
+                <span v-else class="xy-sub">—</span>
+              </template>
+            </a-table-column>
             <a-table-column title="权重" data-index="weight" :width="80" />
             <a-table-column title="启用" :width="80">
               <template #cell="{ record }">
@@ -124,8 +136,7 @@
             </a-table-column>
             <a-table-column title="操作" :width="210" fixed="right">
               <template #cell="{ record }">
-                <a-button v-if="record.kind === 'card'" size="mini" @click="openCards(record)">导入卡密</a-button>
-                <a-button size="mini" style="margin-left: 6px" @click="openEdit(record)">编辑</a-button>
+                <a-button size="mini" @click="openEdit(record)">编辑</a-button>
                 <a-popconfirm content="删除这个奖品？" @ok="del(record)">
                   <a-button size="mini" status="danger" style="margin-left: 6px">删除</a-button>
                 </a-popconfirm>
@@ -160,20 +171,6 @@
     </div>
 
     <a-modal
-      v-model:visible="cardVisible"
-      title="导入卡密"
-      :fullscreen="isMobile"
-      @ok="importCards"
-      :ok-loading="cardSaving"
-    >
-      <p class="xy-sub" style="margin-bottom: 10px">
-        {{ cardTarget && cardTarget.name }}：一行一条，空白和重复的会自动跳过
-      </p>
-      <a-textarea v-model="cardText" :auto-size="{ minRows: 8, maxRows: 18 }" placeholder="ABCD-1234-EFGH" />
-      <p class="xy-sub" style="margin-top: 8px">当前未用 {{ (cardTarget && cardTarget.card_unused) || 0 }} 条</p>
-    </a-modal>
-
-    <a-modal
       v-model:visible="visible"
       :title="form.id ? '编辑奖品' : '新增奖品'"
       :fullscreen="isMobile"
@@ -206,8 +203,23 @@
             <a-input-number v-model="form.value" :min="0" :max="1000000" style="width: 100%" />
           </a-form-item>
         </div>
-        <a-form-item v-if="form.kind === 'card'" label="卡密（一行一条，空行和重复自动跳过）">
-          <a-textarea v-model="cardInput" :auto-size="{ minRows: 6, maxRows: 12 }" placeholder="ABCD-1234-EFGH" />
+        <a-form-item v-if="form.kind === 'card'" label="卡密池（卡密统一在「卡密管理」导入，这里只选池）">
+          <a-select
+            v-if="pools.length"
+            :model-value="poolIndex >= 0 ? poolIndex : undefined"
+            placeholder="选一个卡密池"
+            allow-clear
+            @change="(i) => pickPool(i)"
+          >
+            <a-option v-for="(p, i) in pools" :key="i" :value="i">
+              {{ p.name }}<template v-if="p.project"> · {{ p.project }}</template>（剩 {{ p.unused }} 张）
+            </a-option>
+          </a-select>
+          <div v-else class="xy-sub">
+            还没有卡密池，先去
+            <a href="#" @click.prevent="$router.push('/cards')">「卡密管理」导入卡密</a>
+            ：填的「名称 + 项目」就是一个池。
+          </div>
         </a-form-item>
         <div class="two">
           <a-form-item label="权重（越大越容易中）">
@@ -250,11 +262,7 @@ const grantPoints = ref(null)
 const grantTickets = ref(null)
 const granting = ref(false)
 
-const cardVisible = ref(false)
-const cardSaving = ref(false)
-const cardTarget = ref(null)
-const cardText = ref('')
-const cardInput = ref('')
+const pools = ref([])
 
 const modeLabels = { free: '免费盘', paid: '收费盘', scratch: '刮刮乐', box: '潮玩盲盒' }
 const modeLabel = computed(() => modeLabels[mode.value] || '转盘')
@@ -305,8 +313,21 @@ function shortName(name) {
   return s.length > 7 ? s.slice(0, 7) + '…' : s
 }
 
-const empty = { id: 0, mode: 'free', name: '', kind: 'points', value: 10, weight: 10, enabled: true, sort_order: 0, is_hidden: 0 }
+const empty = {
+  id: 0, mode: 'free', name: '', kind: 'points', value: 10, weight: 10, enabled: true,
+  sort_order: 0, is_hidden: 0, pool_name: '', pool_project: '',
+}
 const form = reactive({ ...empty })
+// 下拉用下标当值：池名/项目里可能有任何字符，下标不会歧义。
+const poolIndex = computed(() =>
+  pools.value.findIndex((p) => p.name === form.pool_name && p.project === form.pool_project),
+)
+
+function pickPool(i) {
+  const p = pools.value[i]
+  form.pool_name = p ? p.name : ''
+  form.pool_project = p ? p.project : ''
+}
 
 function kindText(k) {
   return { none: '谢谢参与', points: '积分', tickets: '抽奖券', physical: '实物', card: '卡密' }[k] || k
@@ -315,11 +336,21 @@ function kindColor(k) {
   return { none: 'gray', points: 'arcoblue', tickets: 'green', physical: 'orange', card: 'gold' }[k] || 'gray'
 }
 
+async function loadPools() {
+  try {
+    const r = await api('/api/admin/lottery/pools')
+    pools.value = r.items || []
+  } catch (e) {
+    Message.error(e.message)
+  }
+}
+
 async function load() {
   loading.value = true
   try {
     const r = await api('/api/admin/lottery/prizes')
     prizes.value = (r.items || []).filter((p) => p.mode === mode.value)
+    loadPools()
   } catch (e) {
     Message.error(e.message)
   } finally {
@@ -329,13 +360,11 @@ async function load() {
 
 function openCreate() {
   Object.assign(form, empty, { mode: mode.value })
-  cardInput.value = ''
   visible.value = true
 }
 
 function openEdit(rec) {
   Object.assign(form, { ...rec, enabled: !!rec.enabled })
-  cardInput.value = ''
   visible.value = true
 }
 
@@ -352,20 +381,13 @@ async function save() {
       enabled: !!form.enabled,
       is_hidden: form.is_hidden ? 1 : 0,
       sort_order: Number(form.sort_order) || 0,
+      pool_name: form.kind === 'card' ? form.pool_name || '' : '',
+      pool_project: form.kind === 'card' ? form.pool_project || '' : '',
     })
-    let prizeId = form.id
-    if (prizeId) {
-      await api(`/api/admin/lottery/prizes/${prizeId}`, { method: 'PUT', body })
+    if (form.id) {
+      await api(`/api/admin/lottery/prizes/${form.id}`, { method: 'PUT', body })
     } else {
-      const r = await api('/api/admin/lottery/prizes', { method: 'POST', body })
-      prizeId = r.id
-    }
-    if (form.kind === 'card' && cardInput.value.trim()) {
-      const imp = await api('/api/admin/lottery/cards', {
-        method: 'POST',
-        body: JSON.stringify({ prize_id: prizeId, text: cardInput.value }),
-      })
-      Message.success(`卡密导入 ${imp.added} 条，重复 ${imp.duplicated} 条`)
+      await api('/api/admin/lottery/prizes', { method: 'POST', body })
     }
     Message.success('已保存')
     visible.value = false
@@ -387,30 +409,6 @@ async function toggle(rec, on) {
     rec.enabled = on ? 1 : 0
   } catch (e) {
     Message.error(e.message)
-  }
-}
-
-function openCards(rec) {
-  cardTarget.value = rec
-  cardText.value = ''
-  cardVisible.value = true
-}
-
-async function importCards() {
-  if (!cardText.value.trim()) return Message.warning('先把卡密粘进来')
-  cardSaving.value = true
-  try {
-    const r = await api('/api/admin/lottery/cards', {
-      method: 'POST',
-      body: JSON.stringify({ prize_id: cardTarget.value.id, text: cardText.value }),
-    })
-    Message.success(`导入 ${r.added} 条，重复 ${r.duplicated} 条，现有 ${r.unused} 条未用`)
-    cardVisible.value = false
-    load()
-  } catch (e) {
-    Message.error(e.message)
-  } finally {
-    cardSaving.value = false
   }
 }
 
@@ -573,6 +571,11 @@ onUnmounted(() => mq.removeEventListener('change', onMq))
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+.warn {
+  color: #ffb25e;
+  font-size: 12px;
+  line-height: 1.4;
 }
 @media (max-width: 1060px) {
   .workbench {

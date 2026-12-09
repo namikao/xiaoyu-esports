@@ -4,7 +4,8 @@
       <div>
         <h2 class="xy-title">卡密管理</h2>
         <p class="xy-sub">
-          按名称 / 项目分类管理抽奖卡密，一行一条批量导入。用户抽中后能看到「名称：内容」并一键复制。
+          按名称 / 项目分类管理抽奖卡密，一行一条批量导入。名称 + 项目组成一个<b>卡密池</b>，
+          抽奖里卡密类奖品在这里选池。用户抽中后能看到「名称：内容」并一键复制。
         </p>
       </div>
       <a-space wrap>
@@ -158,6 +159,10 @@
       @ok="saveCreate"
     >
       <a-form :model="create" layout="vertical">
+        <p class="xy-sub" style="margin-bottom: 10px">
+          名称 + 项目 组成一个卡密池（例如 破晓天卡 / 破晓）；同名同项目的会追加进同一个池，
+          抽奖奖品在「抽奖配置」里选这个池。
+        </p>
         <a-form-item label="名称" required>
           <a-input v-model="create.name" :max-length="40" placeholder="例如 破晓天卡" />
         </a-form-item>
