@@ -67,6 +67,7 @@ const menus = [
   { path: '/chat', label: '客服会话' },
   { path: '/config', label: 'App 配置' },
   { path: '/smtp', label: '发信邮箱' },
+  { path: '/settings', label: '账号安全' },
 ]
 
 // 1024px 以下不显示固定 sider，改用抽屉
