@@ -594,6 +594,11 @@ private fun clampOffset(o: Offset, scale: Float, size: IntSize): Offset {
 
 /* ---------------- 视频 ---------------- */
 
+/** 同一时间只放一个视频：开始播放时把别的停下，免得两路声音叠在一起。 */
+private object TutorialVideoBus {
+    var active by mutableStateOf<String?>(null)
+}
+
 @Composable
 private fun TutorialVideo(
     item: TutorialItem,
@@ -608,6 +613,14 @@ private fun TutorialVideo(
     var player by remember { mutableStateOf<VideoView?>(null) }
     var dragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableFloatStateOf(0f) }
+
+    // 另一个视频开始播了就把这个停下
+    LaunchedEffect(TutorialVideoBus.active) {
+        if (TutorialVideoBus.active != item.url && playing) {
+            runCatching { player?.pause() }
+            playing = false
+        }
+    }
 
     LaunchedEffect(player, playing) {
         while (playing) {
@@ -625,13 +638,17 @@ private fun TutorialVideo(
             v.pause()
             playing = false
         } else {
+            TutorialVideoBus.active = item.url
             v.start()
             playing = true
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { runCatching { player?.stopPlayback() } }
+        onDispose {
+            runCatching { player?.stopPlayback() }
+            if (TutorialVideoBus.active == item.url) TutorialVideoBus.active = null
+        }
     }
 
     val shape = if (fullscreen) RectangleShape else RoundedCornerShape(16.dp)
