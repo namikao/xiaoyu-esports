@@ -163,6 +163,9 @@ var defaultConfig = [][2]string{
 	{"tutorial_mirror_url", "http://189.105.81.196:8081/tutorial.html"},
 	// 破晓参数/教学页内容（App 原生渲染）：images / videos 列表。
 	{"tutorial_json", DefaultTutorialJSON},
+	// 破晓售后群 / 交流群：Start 页一键加群，留空隐藏对应卡片。
+	{"poxiao_after_sale_group", "1137354980"},
+	{"poxiao_chat_group", "640609402"},
 }
 
 var cnTZ = time.FixedZone("CST", 8*3600)

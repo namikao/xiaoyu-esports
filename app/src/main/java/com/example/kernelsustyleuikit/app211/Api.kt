@@ -137,6 +137,10 @@ object Api {
             else AppConfig.DEFAULT_TUTORIAL_URL,
             tutorialMirrorUrl = if (o.has("tutorial_mirror_url")) o.optString("tutorial_mirror_url").trim()
             else AppConfig.DEFAULT_TUTORIAL_MIRROR_URL,
+            afterSaleGroup = if (o.has("poxiao_after_sale_group")) o.optString("poxiao_after_sale_group").trim()
+            else AppConfig.DEFAULT_AFTER_SALE_GROUP,
+            chatGroup = if (o.has("poxiao_chat_group")) o.optString("poxiao_chat_group").trim()
+            else AppConfig.DEFAULT_CHAT_GROUP,
         )
     }
 
@@ -651,8 +655,13 @@ data class AuthResult(val token: String, val email: String, val nick: String)
 data class AppConfig(
     val tutorialUrl: String = DEFAULT_TUTORIAL_URL,
     val tutorialMirrorUrl: String = DEFAULT_TUTORIAL_MIRROR_URL,
+    val afterSaleGroup: String = DEFAULT_AFTER_SALE_GROUP,
+    val chatGroup: String = DEFAULT_CHAT_GROUP,
 ) {
     companion object {
+        const val DEFAULT_AFTER_SALE_GROUP = "1137354980"
+        const val DEFAULT_CHAT_GROUP = "640609402"
+
         // Crypt.s("https://share.feijipan.com/s/gUy7qCeY")
         val DEFAULT_TUTORIAL_URL = Crypt.s("FWguk+IVl0t+H6NM/3+OcyLFvEjjACmoEnF1kL5I7R06BoFbww==")
 

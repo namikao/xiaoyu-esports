@@ -139,6 +139,7 @@ import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.ui.platform.LocalContext
 import com.example.kernelsustyleuikit.app211.start.GameBridge
 import com.example.kernelsustyleuikit.app211.start.Injector
+import com.example.kernelsustyleuikit.app211.start.PoxiaoGroups
 import com.example.kernelsustyleuikit.app211.start.StartTab
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -283,6 +284,8 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         val cfg = Api.config()
         TutorialState.url = cfg.tutorialUrl
         TutorialState.mirrorUrl = cfg.tutorialMirrorUrl
+        PoxiaoGroups.afterSale = cfg.afterSaleGroup
+        PoxiaoGroups.chat = cfg.chatGroup
     }
 
     val surfaceColor = MaterialTheme.colorScheme.surface

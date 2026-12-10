@@ -1,5 +1,8 @@
 package com.example.kernelsustyleuikit.app211.start
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
@@ -72,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelsustyleuikit.app211.AnnounceAccent
+import com.example.kernelsustyleuikit.app211.AppConfig
 import com.example.kernelsustyleuikit.app211.Danger
 import com.example.kernelsustyleuikit.app211.HazeGlassBox
 import com.example.kernelsustyleuikit.app211.InjectLib
@@ -152,6 +157,27 @@ fun StartTab(backdrop: Backdrop, hazeState: HazeState) {
                     hazeState = hazeState,
                     modifier = Modifier.padding(horizontal = hPad),
                     onClick = { TutorialState.open = true },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            // 破晓售后 / 交流群：群号来自后台 config，留空隐藏
+            if (PoxiaoGroups.afterSale.isNotBlank()) {
+                GroupEntry(
+                    hazeState = hazeState,
+                    modifier = Modifier.padding(horizontal = hPad),
+                    title = "破晓售后群",
+                    subtitle = "进售后群，一定要拿好自己的卡密输入进来，管理员才会同意",
+                    group = PoxiaoGroups.afterSale,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            if (PoxiaoGroups.chat.isNotBlank()) {
+                GroupEntry(
+                    hazeState = hazeState,
+                    modifier = Modifier.padding(horizontal = hPad),
+                    title = "破晓交流群",
+                    subtitle = "破晓用户交流",
+                    group = PoxiaoGroups.chat,
                 )
                 Spacer(Modifier.height(10.dp))
             }
@@ -466,6 +492,91 @@ private fun TutorialEntry(
                 tint = Color.White.copy(alpha = 0.42f),
                 modifier = Modifier.size(18.dp),
             )
+        }
+    }
+}
+
+/* ---------------- 破晓售后 / 交流群 ---------------- */
+
+/** 两个群号由后台 config 下发（poxiao_after_sale_group / poxiao_chat_group）。 */
+internal object PoxiaoGroups {
+    var afterSale by mutableStateOf(AppConfig.DEFAULT_AFTER_SALE_GROUP)
+    var chat by mutableStateOf(AppConfig.DEFAULT_CHAT_GROUP)
+}
+
+/** 拉起 QQ 群名片；没装 QQ 就退到 qm.qq.com 加群页，再不行提示。 */
+private fun joinQqGroup(ctx: Context, uin: String) {
+    fun open(url: String): Boolean = runCatching {
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.isSuccess
+    val scheme = "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$uin" +
+        "&card_type=group&source=qrcode"
+    if (!open(scheme) && !open("https://qm.qq.com/q/$uin")) {
+        Toast.makeText(ctx, "请先安装 QQ", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun GroupEntry(
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+    title: String,
+    subtitle: String,
+    group: String,
+) {
+    val enter = rememberLiquidEnter(0, step = 0L)
+    val ctx = LocalContext.current
+    HazeGlassBox(
+        state = hazeState,
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidEnter(enter, rise = 8.dp)
+            .glassClickable { joinQqGroup(ctx, group) },
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = 0.10f),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Groups,
+                    contentDescription = null,
+                    tint = Color(0xFF6EE7FF),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("加入 ›", color = Color(0xFF6EE7FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
