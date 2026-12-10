@@ -145,6 +145,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.draw.blur
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBar
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBarItem
+import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -289,12 +290,15 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         drawContent()
     }
 
+    // 首页玻璃卡采样壁纸层（haze）；其它 tab 仍用 miuix backdrop
+    val hazeState = rememberHazeState()
+
     // 注意：drawBackdrop(bgBackdrop) 的内容不能再包进同一层 layerBackdrop，
     // 否则 RenderThread 会递归栈溢出（SIGSEGV）。背景采样层与 UI 层分开。
     // 背景对齐反水默认壁纸（bg_iphone / bg_ipad + 35% 黑罩）
     Box(Modifier.fillMaxSize()) {
       Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop)) {
-        Wallpaper(Modifier.fillMaxSize())
+        Wallpaper(Modifier.fillMaxSize().hazeSource(hazeState))
       }
       Box(Modifier.fillMaxSize()) {
         // 购卡页铺满整屏（顶到状态栏、底到菜单下方），其它 tab 的内容画在它上面
@@ -338,6 +342,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                     when (t) {
                         Tab.Home -> HomeTab(
                             backdrop = bgBackdrop,
+                            haze = hazeState,
                             session = session,
                             announce = announce,
                             walletTick = walletTick,

@@ -156,6 +156,9 @@ dependencies {
     implementation(libs.miuix.preference)
     implementation(libs.miuix.blur)
 
+    implementation(libs.haze.core)
+    implementation(libs.haze.materials)
+
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
 
