@@ -136,6 +136,22 @@ var defaultAnnouncement = [3]string{
 		"—— 小雨电竞 运营组",
 }
 
+// DefaultTutorialJSON 破晓参数/教学页的内容（App 原生渲染）：9 张参数图 + 2 个视频。
+// 后台「App 配置」里可改；解析失败或为空时 /api/v1/tutorial 回退这份。
+const DefaultTutorialJSON = `{"images":[` +
+	`{"name":"点吐 · 合球延迟","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/diantu-delay.jpg"},` +
+	`{"name":"交旋","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/jiaoxuan.webp"},` +
+	`{"name":"旋转","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/xuanzhuan.jpg"},` +
+	`{"name":"蛇手","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/sheshou.jpg"},` +
+	`{"name":"全局锁","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/quanju-lock.jpg"},` +
+	`{"name":"锁球","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/suoqiu.jpg"},` +
+	`{"name":"指挥端的双端","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/zhihui-dual.jpg"},` +
+	`{"name":"辅助端的双端","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/fuzhu-dual.jpg"},` +
+	`{"name":"外包","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/img/waibao.jpg"}],` +
+	`"videos":[` +
+	`{"name":"破晓教程","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/poxiao-tutorial.mp4"},` +
+	`{"name":"脚本使用教程","url":"https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial/script-tutorial.mp4"}]}`
+
 var defaultConfig = [][2]string{
 	{"app_min_version", "1"},
 	{"announcement_sound", "0"},
@@ -145,6 +161,8 @@ var defaultConfig = [][2]string{
 	{"tutorial_url", "https://share.feijipan.com/s/gUy7qCeY"},
 	// 可直接播放的托管教学页（App 里「直接看」用这个）。
 	{"tutorial_mirror_url", "http://189.105.81.196:8081/tutorial.html"},
+	// 破晓参数/教学页内容（App 原生渲染）：images / videos 列表。
+	{"tutorial_json", DefaultTutorialJSON},
 }
 
 var cnTZ = time.FixedZone("CST", 8*3600)
