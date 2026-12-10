@@ -11,7 +11,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object Api {
-    const val BASE = "http://189.105.81.196:8080"
+    /** 线上默认；CI 手动发版可用 -PxyApiBase 临时指向测试后端（不写进源码）。 */
+    val BASE: String = com.example.kernelsustyleuikit.BuildConfig.API_BASE
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
@@ -417,39 +418,141 @@ object Api {
     }
 
 
-    suspend fun startModules(): List<StartModule> {
-        val text = exec(get("/api/v1/start/modules", null))
-        val arr: JSONArray = runCatching {
-            JSONObject(text).optJSONArray("items") ?: JSONArray()
-        }.getOrDefault(JSONArray())
+    // ---------------------------------------------------------------- 注入库 / 游戏版本
+
+    /** 有注入库的项目（小雨电竞 / 破晓 / Aevum …），来自注入库表。 */
+    suspend fun injectProjects(): List<String> {
+        val text = exec(get("/api/v1/inject/projects", null))
+        val arr = runCatching { JSONObject(text).optJSONArray("items") ?: JSONArray() }
+            .getOrDefault(JSONArray())
+        return (0 until arr.length()).mapNotNull { arr.optString(it).ifBlank { null } }
+    }
+
+    /** 某项目下启用中的注入库；project 为空时返回全部。 */
+    suspend fun injectLibs(project: String? = null): List<InjectLib> {
+        val q = project?.takeIf { it.isNotBlank() }
+            ?.let { "?project=" + java.net.URLEncoder.encode(it, "UTF-8") }
+            .orEmpty()
+        val text = exec(get("/api/v1/inject/libs$q", null))
+        val arr = runCatching { JSONObject(text).optJSONArray("items") ?: JSONArray() }
+            .getOrDefault(JSONArray())
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            StartModule(
+            InjectLib(
                 id = o.optInt("id"),
-                title = o.optString("title"),
-                description = o.optString("description"),
-                badge = o.optInt("badge"),
-                online = o.optBoolean("online", true),
-                hasSo = o.optBoolean("has_so"),
-                soName = o.optString("so_name"),
-                soUrl = o.optString("so_url"),
-                soSize = o.optLong("so_size"),
-                hasApk = o.optBoolean("has_apk"),
-                apkUrl = o.optString("apk_url"),
-                apkSize = o.optLong("apk_size"),
-                modulePkg = o.optString("module_pkg"),
-            ).takeIf { it.title.isNotBlank() }
+                project = o.optString("project"),
+                name = o.optString("name"),
+                version = o.optString("version"),
+                versionCode = o.optLong("version_code"),
+                abi = o.optString("abi"),
+                entry = o.optString("entry"),
+                targetPkg = o.optString("target_pkg"),
+                fileName = o.optString("file_name"),
+                size = o.optLong("size"),
+                sha256 = o.optString("sha256"),
+                notes = o.optString("notes"),
+                url = o.optString("url"),
+            ).takeIf { it.id > 0 && it.name.isNotBlank() }
         }
     }
 
-    /** 下载模块 SO 到本地文件（兼容旧流程）。 */
-    suspend fun downloadStartModuleSo(moduleId: Int, dest: java.io.File) = withContext(Dispatchers.IO) {
-        downloadTo(dest, "$BASE/api/v1/start/modules/$moduleId/so")
+    /** 下载注入库 SO 并校验 sha256；不匹配删文件并抛错。 */
+    suspend fun downloadInjectLib(
+        lib: InjectLib,
+        dest: java.io.File,
+        onProgress: (Float) -> Unit = {},
+    ): java.io.File = withContext(Dispatchers.IO) {
+        dest.parentFile?.mkdirs()
+        downloadFile(dest, if (lib.url.startsWith("http")) lib.url else "$BASE${lib.url}", onProgress)
+        if (lib.sha256.isNotBlank()) {
+            val sum = sha256Of(dest)
+            if (!sum.equals(lib.sha256, ignoreCase = true)) {
+                dest.delete()
+                throw ApiException(0, "SO 校验失败（sha256 不匹配），已删除下载文件")
+            }
+        }
+        dest
     }
 
-    /** 下载服务器打好的模块 APK（无 Root 安装注入）。 */
-    suspend fun downloadStartModuleApk(moduleId: Int, dest: java.io.File) = withContext(Dispatchers.IO) {
-        downloadTo(dest, "$BASE/api/v1/start/modules/$moduleId/apk")
+    /** 蓝奏云缓存的球球版本列表。 */
+    suspend fun gameVersions(app: String = "bob"): GameVersions {
+        val text = exec(get("/api/v1/game/versions?app=$app", null))
+        val o = JSONObject(text)
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        val items = (0 until arr.length()).mapNotNull { i ->
+            val v = arr.optJSONObject(i) ?: return@mapNotNull null
+            GameVersion(
+                key = v.optString("key"),
+                name = v.optString("name"),
+                size = v.optLong("size"),
+            ).takeIf { it.key.isNotBlank() }
+        }
+        return GameVersions(items, o.optString("updated_at"), o.optBoolean("stale"))
+    }
+
+    /** 下载某个球球版本 APK（后端 302 到蓝奏直链，OkHttp 自动跟）。 */
+    suspend fun downloadGameApk(
+        key: String,
+        dest: java.io.File,
+        onProgress: (Float) -> Unit = {},
+    ): java.io.File = withContext(Dispatchers.IO) {
+        dest.parentFile?.mkdirs()
+        downloadFile(
+            dest,
+            "$BASE/api/v1/game/apk?key=" + java.net.URLEncoder.encode(key, "UTF-8"),
+            onProgress,
+        )
+        dest
+    }
+
+    private fun downloadFile(dest: java.io.File, url: String, onProgress: (Float) -> Unit) {
+        val req = Request.Builder().url(url).get().build()
+        try {
+            downloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val text = resp.body.string()
+                    throw ApiException(resp.code, detailOf(text, resp.code))
+                }
+                val body = resp.body ?: throw ApiException(0, "空响应")
+                val total = body.contentLength()
+                var read = 0L
+                body.byteStream().use { input ->
+                    dest.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            read += n
+                            if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+                if (total > 0 && read < total) {
+                    dest.delete()
+                    throw ApiException(0, "下载不完整，请重试")
+                }
+            }
+        } catch (e: ApiException) {
+            dest.delete()
+            throw e
+        } catch (e: java.io.IOException) {
+            dest.delete()
+            throw ApiException(0, "下载失败，检查网络后重试")
+        }
+    }
+
+    private fun sha256Of(file: java.io.File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun downloadTo(dest: java.io.File, url: String) {
@@ -484,21 +587,32 @@ data class AppVersion(
     val notes: String,
 )
 
-data class StartModule(
+/** 后台注入库条目（/api/v1/inject/libs）。 */
+data class InjectLib(
     val id: Int,
-    val title: String,
-    val description: String,
-    val badge: Int,
-    val online: Boolean,
-    val hasSo: Boolean = false,
-    val soName: String = "",
-    val soUrl: String = "",
-    val soSize: Long = 0L,
-    val hasApk: Boolean = false,
-    val apkUrl: String = "",
-    val apkSize: Long = 0L,
-    val modulePkg: String = "",
+    val project: String,
+    val name: String,
+    val version: String,
+    val versionCode: Long,
+    val abi: String,
+    val entry: String,
+    val targetPkg: String,
+    val fileName: String,
+    val size: Long,
+    val sha256: String,
+    val notes: String,
+    val url: String,
 )
+
+/** 蓝奏云里的一个球球安装包。 */
+data class GameVersion(val key: String, val name: String, val size: Long)
+
+data class GameVersions(
+    val items: List<GameVersion>,
+    val updatedAt: String,
+    val stale: Boolean,
+)
+
 
 data class ServiceAgent(
     val id: Int,

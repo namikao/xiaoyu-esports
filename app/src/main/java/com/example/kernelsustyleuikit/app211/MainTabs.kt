@@ -137,6 +137,9 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.ui.platform.LocalContext
+import com.example.kernelsustyleuikit.app211.start.GameBridge
+import com.example.kernelsustyleuikit.app211.start.Injector
+import com.example.kernelsustyleuikit.app211.start.StartTab
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -354,7 +357,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                             onOpenRedeem = { RedeemState.open = true },
                             onNeedLogin = onLoginRequest,
                         )
-                        Tab.Start -> StartTab(backdrop = bgBackdrop)
+                        Tab.Start -> StartTab(backdrop = bgBackdrop, hazeState = hazeState)
                         Tab.Shop -> Unit
                         Tab.Service -> ServiceTab(
                             session = session,
@@ -1139,6 +1142,70 @@ private fun handleShopUrl(view: WebView, url: String): Boolean {
     }
 }
 
+/** 设置里的注入环境卡：Root 状态 + 版本 + 重新检测。 */
+@Composable
+private fun RootGroup(hazeState: HazeState, index: Int) {
+    val ctx = LocalContext.current
+    var root by remember { mutableStateOf(RootChecker.cached(ctx)) }
+    var probing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val gameInstalled = remember { GameBridge.installed(ctx) }
+    val gameVersion = remember { if (gameInstalled) GameBridge.versionName(ctx) else null }
+
+    fun detect() {
+        if (probing) return
+        probing = true
+        scope.launch {
+            root = runCatching { RootChecker.detect(ctx) }.getOrElse { RootStatus.Denied }
+            probing = false
+        }
+    }
+
+    val subtitle = when (val r = root) {
+        null -> "未检测：点这里授权一次（会弹 Root 管理器）"
+        is RootStatus.Rooted -> "已授权" + (r.version?.let { " · $it" } ?: "")
+        RootStatus.Denied -> "su 被拒绝或超时；点这里重新授权"
+        RootStatus.NotRooted -> "没有可用的 su，注入不可用"
+    }
+
+    SettingsGroup(hazeState, "注入环境", index) {
+        SettingsRow(
+            icon = Icons.Rounded.VerifiedUser,
+            title = "Root 状态",
+            subtitle = subtitle,
+            index = 0,
+            trailing = {
+                if (probing) {
+                    CircularProgressIndicator(
+                        color = AnnounceAccent,
+                        strokeWidth = 1.6.dp,
+                        modifier = Modifier.size(15.dp),
+                    )
+                } else {
+                    Text(
+                        if (root == null) "检测" else "重新检测",
+                        color = AnnounceAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            onClick = { detect() },
+        )
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.SportsEsports,
+            title = "注入目标",
+            subtitle = if (gameInstalled) {
+                "${Injector.GAME_LABEL} 已安装" + (gameVersion?.let { " · $it" } ?: "")
+            } else {
+                "未安装${Injector.GAME_LABEL}，去 Start 页下载"
+            },
+            index = 1,
+        )
+    }
+}
+
 @Composable
 private fun SettingsTab(
     backdrop: Backdrop,
@@ -1147,8 +1214,7 @@ private fun SettingsTab(
     onLogout: () -> Unit,
     tabAnim: String,
     onTabAnimChange: (String) -> Unit,
-) {
-    var online by remember { mutableStateOf<Boolean?>(null) }
+) {    var online by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { online = Api.health() }
     val nick = session.nick.ifBlank { session.email.substringBefore("@") }
     // 关于行图标浮动：整页只开一个无限动画
@@ -1182,7 +1248,8 @@ private fun SettingsTab(
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        AboutGroup(hazeState = hazeState, index = 3, online = online, float = float)
+        RootGroup(hazeState = hazeState, index = 3)
+        AboutGroup(hazeState = hazeState, index = 4, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1226,7 +1293,8 @@ private fun GuestSettings(
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        AboutGroup(hazeState = hazeState, index = 3, online = online, float = float)
+        RootGroup(hazeState = hazeState, index = 3)
+        AboutGroup(hazeState = hazeState, index = 4, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
