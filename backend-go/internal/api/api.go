@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/namikao/xiaoyu-esports/backend-go/internal/db"
+	"github.com/namikao/xiaoyu-esports/backend-go/internal/lanzou"
 )
 
 const (
@@ -28,6 +29,8 @@ type Server struct {
 	AdminPass  string
 	SoDir      string
 	ApkDir     string
+	InjectDir  string
+	Lanzou     *lanzou.Client
 
 	SmtpUser string
 	SmtpPass string
@@ -53,6 +56,8 @@ func New(st *db.Store) *Server {
 		AdminPass:  os.Getenv("ADMIN_PASSWORD"),
 		SoDir:      envOr("SO_DIR", filepath.Join("data", "so")),
 		ApkDir:     envOr("APK_DIR", filepath.Join("data", "apk")),
+		InjectDir:  envOr("INJECT_DIR", filepath.Join("data", "inject")),
+		Lanzou:     lanzou.NewFromEnv(),
 		SmtpUser:   os.Getenv("SMTP_USER"),
 		SmtpPass:   os.Getenv("SMTP_PASS"),
 		SmtpHost:   host,
@@ -116,6 +121,8 @@ func (s *Server) Routes() http.Handler {
 	s.registerService(m)
 	s.registerUsers(m)
 	s.registerAdminUsers(m)
+	s.registerInject(m)
+	s.registerGame(m)
 
 	return cors(m)
 }

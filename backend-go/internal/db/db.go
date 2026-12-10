@@ -90,6 +90,33 @@ CREATE TABLE IF NOT EXISTS start_modules (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_start_modules_sort ON start_modules(sort_order, id);
+CREATE TABLE IF NOT EXISTS inject_libs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL DEFAULT '',
+    version_code INTEGER NOT NULL DEFAULT 0,
+    abi TEXT NOT NULL DEFAULT 'arm64-v8a',
+    entry TEXT NOT NULL DEFAULT '',
+    target_pkg TEXT NOT NULL DEFAULT 'com.ztgame.bob',
+    file_name TEXT NOT NULL DEFAULT '',
+    stored_name TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inject_project ON inject_libs(project, created_at);
+CREATE TABLE IF NOT EXISTS game_versions (
+    app TEXT NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (app, key)
+);
 `
 
 // 与 Python init_db() 的第一条公告/默认配置相同，只在空库时写入。

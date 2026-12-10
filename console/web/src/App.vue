@@ -61,6 +61,8 @@ const menus = [
   { path: '/version', label: '版本更新' },
   { path: '/redeems', label: '兑换码' },
   { path: '/modules', label: 'Start 模块' },
+  { path: '/inject', label: '注入库 · SO' },
+  { path: '/game', label: '球球版本' },
   { path: '/feedback', label: '意见反馈' },
   { path: '/chat', label: '客服会话' },
   { path: '/config', label: 'App 配置' },
