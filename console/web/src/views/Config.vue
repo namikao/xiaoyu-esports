@@ -13,27 +13,45 @@
     </div>
 
     <div class="xy-card">
+      <div class="field">
+        <div class="field-label">破晓参数 · 教学内容（JSON）</div>
+        <a-textarea
+          v-model="tutorialJson"
+          :auto-size="{ minRows: 6, maxRows: 18 }"
+          placeholder='{"images":[{"name":"点吐 · 合球延迟","url":"https://…/diantu-delay.jpg"}],"videos":[{"name":"破晓教程","url":"https://…/poxiao-tutorial.mp4"}]}'
+        />
+        <p class="hint">
+          App「参数 · 教学」原生页面按这里渲染：images 是九宫格参数图，videos 是内嵌视频。
+          留空或 JSON 写错就用内置默认（9 张参数图 + 2 个视频），不会白屏。
+        </p>
+        <a-space>
+          <a-button size="small" @click="tutorialJson = ''">恢复默认</a-button>
+        </a-space>
+      </div>
+    </div>
+
+    <div class="xy-card">
       <div class="field-pair">
-        <div class="field">
-          <div class="field-label">直接看 · 托管教学页</div>
-          <a-input
-            v-model="mirror"
-            placeholder="http://… 留空则 App 只显示「网盘」"
-            allow-clear
-          />
-          <p class="hint">
-            App 里「直接看」加载这个页面（免登录，两个视频可直接播）。留空即隐藏该入口。
-          </p>
-        </div>
         <div class="field">
           <div class="field-label">网盘链接</div>
           <a-input
             v-model="tutorial"
-            placeholder="https://… 留空则 App 只显示「直接看」"
+            placeholder="https://… 留空则 App 不显示「网盘」按钮"
             allow-clear
           />
           <p class="hint">
-            App 里「网盘」用内置浏览器打开（小飞机网盘：参数图 + 教程视频）。两个都留空即隐藏破晓入口。
+            App 顶部「网盘」按钮用系统浏览器打开（小飞机网盘：参数图 + 教程视频原文件）。
+          </p>
+        </div>
+        <div class="field">
+          <div class="field-label">网页版教学页（可选）</div>
+          <a-input
+            v-model="mirror"
+            placeholder="http://… 控制台托管的 tutorial.html"
+            allow-clear
+          />
+          <p class="hint">
+            App 已改为原生页面，这个只留给浏览器直接访问（控制台 /tutorial.html）。
           </p>
         </div>
       </div>
@@ -60,6 +78,7 @@ import { api } from '../api'
 const rows = ref([])
 const tutorial = ref('')
 const mirror = ref('')
+const tutorialJson = ref('')
 const loading = ref(false)
 const saving = ref(false)
 
@@ -69,8 +88,9 @@ async function load() {
     const kv = await api('/api/admin/config')
     tutorial.value = (kv && kv.tutorial_url) || ''
     mirror.value = (kv && kv.tutorial_mirror_url) || ''
+    tutorialJson.value = (kv && kv.tutorial_json) || ''
     rows.value = Object.entries(kv || {})
-      .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url')
+      .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url' && k !== 'tutorial_json')
       .map(([k, v]) => ({ k, v: String(v) }))
   } catch (e) {
     Message.error(e.message)
@@ -87,6 +107,7 @@ async function save() {
   const items = {
     tutorial_url: tutorial.value.trim(),
     tutorial_mirror_url: mirror.value.trim(),
+    tutorial_json: tutorialJson.value.trim(),
   }
   for (const r of rows.value) {
     if (r.k.trim()) items[r.k.trim()] = r.v

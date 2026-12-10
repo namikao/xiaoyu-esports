@@ -80,6 +80,7 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("GET /api/v1/health", s.health)
 	m.HandleFunc("GET /api/v1/config", s.getConfig)
 	m.HandleFunc("GET /api/v1/version", s.publicVersion)
+	m.HandleFunc("GET /api/v1/tutorial", s.publicTutorial)
 	m.HandleFunc("GET /api/v1/announcements", s.listAnnouncements)
 	m.HandleFunc("GET /api/v1/announcement/latest", s.latestAnnouncement)
 	m.HandleFunc("POST /api/v1/feedback", s.submitFeedback)

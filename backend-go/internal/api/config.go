@@ -1,8 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
+
+	"github.com/namikao/xiaoyu-esports/backend-go/internal/db"
 )
 
 // appConfig 读取 app_config 全表，键值原样返回（与 Python 一致）。
@@ -30,6 +33,34 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, cfg)
+}
+
+type tutorialItem struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// publicTutorial 破晓参数/教学页内容：App 原生渲染 9 张参数图 + 2 个视频。
+// tutorial_json 解析失败或为空就回退内置默认，App 永远拿得到列表。
+func (s *Server) publicTutorial(w http.ResponseWriter, r *http.Request) {
+	type tutorialData struct {
+		Images []tutorialItem `json:"images"`
+		Videos []tutorialItem `json:"videos"`
+	}
+	var out tutorialData
+	cfg, err := s.appConfig()
+	if err != nil || json.Unmarshal([]byte(cfg["tutorial_json"]), &out) != nil ||
+		len(out.Images)+len(out.Videos) == 0 {
+		out = tutorialData{}
+		_ = json.Unmarshal([]byte(db.DefaultTutorialJSON), &out)
+	}
+	if out.Images == nil {
+		out.Images = []tutorialItem{}
+	}
+	if out.Videos == nil {
+		out.Videos = []tutorialItem{}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // publicVersion App 启动时拉一次：version_code 大于本机版本就提示更新，force 时不可跳过。
