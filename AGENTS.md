@@ -293,6 +293,19 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 | 导航 | Navigation3（`Routes.kt` / `Navigator.kt`） |
 | 后端地址 | `http://189.105.81.196:8080` |
 
+### UI 与动效约定（所有页面统一）
+
+- **玻璃组件**：`app211/HazeGlass.kt` 的 `HazeGlassBox(state = hazeState, ...)`，基于 `dev.chrisbanes.haze 1.7.3`（真实高斯模糊）。`hazeSource` 只挂在 `MainTabs` 的壁纸上，用参数逐层下传，不要新增 CompositionLocal。
+  - 首页 / Start / 客服列表 / 设置 都已换；`LiquidGlassBox`（miuix backdrop）仍用于抽奖浮层、私聊气泡这类采不到壁纸层的场景。
+  - haze 2.x 要求 Compose 1.12.2，会顶出当前 BOM，**别升 2.x**。
+- **背景策略**：
+  - 首页 / Start / 客服 / 设置 / 私聊 = **透壁纸**（`hazeSource` 采样），客服另叠 16–18% 淡黑保证白字可读。
+  - 抽奖四页（转盘/刮刮乐/盲盒/兑换码）= `GlassBackdrop()` 深色渐变 + 紫/青/金三团缓慢漂移光斑，**不采样壁纸**。
+- **预测返回**：用 `androidx.activity.compose.PredictiveBackHandler`，跟手用 `graphicsLayer` 缩放/位移，松手回弹。
+  **坑**：SDK 33+ 上同时挂 `BackHandler` 会抢走事件让预测动画失效，高版本只留 `PredictiveBackHandler`，`BackHandler` 仅作 `SDK_INT < 33` 兜底。
+- **动效语言**：入场 `scale 0.9→1 + alpha + 8dp`，`spring(dampingRatio = 0.68f, stiffness = StiffnessLow)`；点击统一 `glassClickable`（0.96 回弹）；禁止全大写英文小标签和纯色卡片。
+- 每页最多 1–2 个 `rememberInfiniteTransition`（呼吸光/漂移光斑），并遵守系统「移除动画」。
+
 ### 盲盒页
 
 外壳为深色玻璃 + 渐变光斑（`BoxScreen.kt` 的 `GlassBackdrop()`），仅保留盒子贴图素材：
@@ -356,8 +369,10 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 
 | 触发 | 构建 | 产物 |
 |---|---|---|
-| PR / push 到 `main` | `:app:assembleDebug` | Actions run 的 Artifacts，保留 14 天 |
-| 手动 Run（`workflow_dispatch`） | `:app:assembleRelease`（用 secrets 签名） | 同上，`xiaoyu_v*_*-release.apk` |
+| PR / push 到 `main` | `:app:compileReleaseKotlin`（**只验证编译，不出包**） | 无 |
+| 手动 Run（`workflow_dispatch`） | `:app:assembleRelease`（用 secrets 签名） | `xiaoyu_v*_*-release.apk` |
+
+> 用户明确要求：不要 debug 包。PR 只编译，正式包只在手动 Run 时产出。
 
 首次使用要在仓库 **Settings → Secrets and variables → Actions** 配 4 个 secret：
 
@@ -455,7 +470,13 @@ rm -f /proc/1/root/data/local/tmp/new.apk
 
 约定：只支持 QQ 邮箱；邮箱前缀必须是 5–12 位纯数字 QQ 号；验证码 6 位、10 分钟有效、同邮箱 60 秒冷却。
 
-已下线：开黑动态（`posts` / `post_likes`）、旧设备聊天（`chat_threads` / `chat_messages`），别再恢复；客服聊天只走 `service_*`。抽奖奖品：卡密 / 积分 / 抽奖券，另有实物（人工发）兜底；卡密在后台按「一行一条」导入。
+已下线：开黑动态（`posts` / `post_likes`）、旧设备聊天（`chat_threads` / `chat_messages`），别再恢复；客服聊天只走 `service_*`。
+
+**卡密模型（2026-12-10 定稿，别再改回双入口）**：
+- 卡密**只在控制台「卡密管理」（`/cards`）导入**，`名称 + 项目` 组成一个「卡密池」（如 破晓天卡 · 破晓）。
+- 抽奖奖品类型选卡密时，只从「卡密池」下拉里选池（`lottery_prizes.pool_name/pool_project`），**奖品表单里不再有卡密输入框**。
+- 发奖顺序：`pool_name` 非空 → 只取该池；否则老 `prize_id` 绑定；否则通用池（`prize_id = 0`）。**池空不会串到别的池**。
+- 批量能力：多选删除（只删未使用）、清空已用、批量改项目、导出 txt。
 
 ---
 
