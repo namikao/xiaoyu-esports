@@ -278,6 +278,8 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         // 进入 App 默认弹出最新公告；没有公告时 announce 为 null，不会弹。
         if (a != null) announceOpen = true
         WallpaperStore.load(wallpaperCtx)
+        // 后台配置只拉一次：参数 · 教学入口的链接（读不到就是默认链接）
+        TutorialState.url = Api.config().tutorialUrl
     }
 
     val surfaceColor = MaterialTheme.colorScheme.surface
@@ -505,6 +507,10 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         // 查排名还留在客服页，不开弹入动画
         if (QiuqiuState.open) {
             QiuqiuOverlay(onClose = { QiuqiuState.open = false })
+        }
+        // 破晓参数 · 教学：整屏内置浏览器
+        LotteryOverlayPop(TutorialState.open) {
+            TutorialOverlay(onClose = { TutorialState.open = false })
         }
         AnnounceSheet(
             visible = announceOpen,

@@ -123,6 +123,20 @@ object Api {
         }.getOrNull()?.takeIf { it.content.isNotBlank() || it.summary.isNotBlank() }
     }
 
+    /**
+     * App 配置（/api/v1/config 是扁平的 k→v 表）。读不到就全用缺省值，
+     * 所以「参数 · 教学」入口在断网时也能打开默认链接。
+     */
+    suspend fun config(): AppConfig {
+        val o = runCatching { JSONObject(exec(get("/api/v1/config", null))) }.getOrNull()
+            ?: return AppConfig()
+        return AppConfig(
+            // 键存在且为空 = 后台主动隐藏入口；键不存在（旧后端）= 用默认链接
+            tutorialUrl = if (o.has("tutorial_url")) o.optString("tutorial_url").trim()
+            else AppConfig.DEFAULT_TUTORIAL_URL,
+        )
+    }
+
     /** 服务器上的最新版本；没配置或解析失败返回 null。 */
     suspend fun appVersion(): AppVersion? {
         val text = runCatching { exec(get("/api/v1/version", null)) }.getOrNull() ?: return null
@@ -581,6 +595,13 @@ object Api {
 }
 
 data class AuthResult(val token: String, val email: String, val nick: String)
+
+/** App 配置：目前只有破晓参数/教学页的链接（空串 = 不显示入口）。 */
+data class AppConfig(val tutorialUrl: String = DEFAULT_TUTORIAL_URL) {
+    companion object {
+        const val DEFAULT_TUTORIAL_URL = "https://share.feijipan.com/s/gUy7qCeY"
+    }
+}
 
 data class Announce(val title: String, val summary: String, val content: String)
 

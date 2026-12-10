@@ -34,8 +34,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Inventory
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -76,6 +78,7 @@ import com.example.kernelsustyleuikit.app211.InjectLib
 import com.example.kernelsustyleuikit.app211.LiquidGlassBox
 import com.example.kernelsustyleuikit.app211.LiquidGlassStyle
 import com.example.kernelsustyleuikit.app211.RootStatus
+import com.example.kernelsustyleuikit.app211.TutorialState
 import com.example.kernelsustyleuikit.app211.glassClickable
 import com.example.kernelsustyleuikit.app211.liquidEnter
 import com.example.kernelsustyleuikit.app211.rememberLiquidEnter
@@ -143,6 +146,15 @@ fun StartTab(backdrop: Backdrop, hazeState: HazeState) {
                 },
             )
             Spacer(Modifier.height(10.dp))
+            // 破晓参数 · 教学：链接来自后台 config（tutorial_url），空串时整块隐藏
+            if (TutorialState.url.isNotBlank()) {
+                TutorialEntry(
+                    hazeState = hazeState,
+                    modifier = Modifier.padding(horizontal = hPad),
+                    onClick = { TutorialState.open = true },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             LibList(
                 vm = vm,
                 hPad = hPad,
@@ -388,6 +400,72 @@ private fun ProjectTabs(
                     )
                 }
             }
+        }
+    }
+}
+
+/* ---------------- 参数 · 教学入口 ---------------- */
+
+@Composable
+private fun TutorialEntry(
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val enter = rememberLiquidEnter(0, step = 0L)
+    HazeGlassBox(
+        state = hazeState,
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidEnter(enter, rise = 8.dp)
+            .glassClickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = 0.10f),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.MenuBook,
+                    contentDescription = null,
+                    tint = Color(0xFF8EE4CF),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "参数 · 教学",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "破晓参数图 · 视频教程",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.42f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
