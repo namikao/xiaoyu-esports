@@ -21,6 +21,7 @@ const routes = [
   { path: '/chat', name: 'chat', component: () => import('./views/Chat.vue') },
   { path: '/config', name: 'config', component: () => import('./views/Config.vue') },
   { path: '/smtp', name: 'smtp', component: () => import('./views/Smtp.vue') },
+  { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/appearance' },
 ]
 

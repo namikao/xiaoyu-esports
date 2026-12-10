@@ -35,14 +35,16 @@ type Config struct {
 	StaticDir   string
 	ConsoleUser string
 	ConsolePass string
-	ServiceKey  string
-	S3Endpoint  string
-	S3Bucket    string
-	S3Region    string
-	S3Key       string
-	S3Secret    string
-	S3Prefix    string
-	PublicBase  string
+	// ConsoleSecret 给会话 cookie 签名；没配时由 CONSOLE_PASS 派生，重启不变。
+	ConsoleSecret string
+	ServiceKey    string
+	S3Endpoint    string
+	S3Bucket      string
+	S3Region      string
+	S3Key         string
+	S3Secret      string
+	S3Prefix      string
+	PublicBase    string
 }
 
 // ConfigFromEnv 读环境变量；工作目录有 .env 时先加载（不覆盖已有环境变量），
@@ -50,19 +52,20 @@ type Config struct {
 func ConfigFromEnv() Config {
 	loadDotEnv(".env")
 	return Config{
-		Upstream:    strings.TrimRight(getenv("UPSTREAM", "http://127.0.0.1:8080"), "/"),
-		DBPath:      getenv("DB_PATH", "data/console.db"),
-		StaticDir:   getenv("STATIC_DIR", "../console/web/dist"),
-		ConsoleUser: getenv("CONSOLE_USER", "xiaoyu"),
-		ConsolePass: os.Getenv("CONSOLE_PASS"), // 没有默认值：仓库不留密码
-		ServiceKey:  os.Getenv("SERVICE_KEY"),
-		S3Endpoint:  getenv("S3_ENDPOINT", "https://cn-nb2.rains3.com"),
-		S3Bucket:    getenv("S3_BUCKET", "11123"),
-		S3Region:    getenv("S3_REGION", "cn-nb2"),
-		S3Key:       os.Getenv("S3_KEY"),
-		S3Secret:    os.Getenv("S3_SECRET"),
-		S3Prefix:    strings.Trim(getenv("S3_PREFIX", "xiaoyu/media"), "/"),
-		PublicBase:  strings.TrimRight(getenv("PUBLIC_BASE", "https://11123.cn-nb2.rains3.com"), "/"),
+		Upstream:      strings.TrimRight(getenv("UPSTREAM", "http://127.0.0.1:8080"), "/"),
+		DBPath:        getenv("DB_PATH", "data/console.db"),
+		StaticDir:     getenv("STATIC_DIR", "../console/web/dist"),
+		ConsoleUser:   getenv("CONSOLE_USER", "xiaoyu"),
+		ConsolePass:   os.Getenv("CONSOLE_PASS"), // 没有默认值：仓库不留密码
+		ConsoleSecret: os.Getenv("CONSOLE_SECRET"),
+		ServiceKey:    os.Getenv("SERVICE_KEY"),
+		S3Endpoint:    getenv("S3_ENDPOINT", "https://cn-nb2.rains3.com"),
+		S3Bucket:      getenv("S3_BUCKET", "11123"),
+		S3Region:      getenv("S3_REGION", "cn-nb2"),
+		S3Key:         os.Getenv("S3_KEY"),
+		S3Secret:      os.Getenv("S3_SECRET"),
+		S3Prefix:      strings.Trim(getenv("S3_PREFIX", "xiaoyu/media"), "/"),
+		PublicBase:    strings.TrimRight(getenv("PUBLIC_BASE", "https://11123.cn-nb2.rains3.com"), "/"),
 	}
 }
 
@@ -109,6 +112,10 @@ CREATE TABLE IF NOT EXISTS appearance(
     ver INTEGER DEFAULT 0,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS app_config(
+    k TEXT PRIMARY KEY,
+    v TEXT
+);
 `
 
 type Server struct {
@@ -140,16 +147,18 @@ func New(cfg Config) (*Server, error) {
 		d.Close()
 		return nil, err
 	}
-	return &Server{
-		cfg:  cfg,
-		db:   d,
-		sess: newSessionStore(),
+	s := &Server{
+		cfg: cfg,
+		db:  d,
 		proxy: &http.Client{
 			Timeout: 180 * time.Second,
 			// 与 httpx 默认一致：不跟 302，原样回给浏览器
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}, nil
+	}
+	// 会话签名密钥要在打开库之后算：没配 CONSOLE_SECRET 时由库里（或 env）的密码派生。
+	s.sess = newSessionStore(sessionSecret(cfg, s.cfgGet(keyConsolePassHash)), sessionTTL)
+	return s, nil
 }
 
 // Routes 注册路由。字面路径优先于 /api/admin/{path...} 的通配反代。
@@ -161,6 +170,8 @@ func (s *Server) Routes() http.Handler {
 
 	m.HandleFunc("POST /api/admin/login", s.login)
 	m.HandleFunc("POST /api/admin/logout", s.logout)
+	m.HandleFunc("GET /api/admin/account", s.admin(s.getAccount))
+	m.HandleFunc("PUT /api/admin/account", s.admin(s.putAccount))
 
 	m.HandleFunc("GET /api/admin/appearance", s.admin(s.getAppearance))
 	m.HandleFunc("PUT /api/admin/appearance", s.admin(s.putAppearance))
