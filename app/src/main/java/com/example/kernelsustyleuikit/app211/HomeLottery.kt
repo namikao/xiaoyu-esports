@@ -370,7 +370,7 @@ private fun AnnounceCard(backdrop: Backdrop, announce: Announce?, onOpen: () -> 
                 Text("官方公告", color = AnnounceAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 Text(
                     announce?.title?.takeIf { it.isNotBlank() } ?: "云端公告",
-                    color = Color.White,
+                    color = AnnounceTitle,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,

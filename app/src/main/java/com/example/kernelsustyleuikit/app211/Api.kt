@@ -137,6 +137,10 @@ object Api {
             else AppConfig.DEFAULT_TUTORIAL_URL,
             tutorialMirrorUrl = if (o.has("tutorial_mirror_url")) o.optString("tutorial_mirror_url").trim()
             else AppConfig.DEFAULT_TUTORIAL_MIRROR_URL,
+            afterSaleGroup = if (o.has("poxiao_after_sale_group")) o.optString("poxiao_after_sale_group").trim()
+            else AppConfig.DEFAULT_AFTER_SALE_GROUP,
+            chatGroup = if (o.has("poxiao_chat_group")) o.optString("poxiao_chat_group").trim()
+            else AppConfig.DEFAULT_CHAT_GROUP,
         )
     }
 
@@ -432,6 +436,24 @@ object Api {
         )
     }
 
+    /** 我的中奖记录，服务端已按时间倒序。 */
+    suspend fun myPrizes(token: String): List<MyPrize> {
+        val o = JSONObject(exec(get("/api/v1/lottery/my-prizes", token)))
+        val arr = o.optJSONArray("items") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let {
+                MyPrize(
+                    id = it.optInt("id"),
+                    prizeName = it.optString("prize_name"),
+                    kind = it.optString("kind"),
+                    cardName = it.optString("card_name"),
+                    cardContent = it.optString("card_content"),
+                    createdAt = it.optString("created_at"),
+                )
+            }
+        }
+    }
+
     private fun parseWinners(arr: JSONArray?): List<Winner> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -633,8 +655,13 @@ data class AuthResult(val token: String, val email: String, val nick: String)
 data class AppConfig(
     val tutorialUrl: String = DEFAULT_TUTORIAL_URL,
     val tutorialMirrorUrl: String = DEFAULT_TUTORIAL_MIRROR_URL,
+    val afterSaleGroup: String = DEFAULT_AFTER_SALE_GROUP,
+    val chatGroup: String = DEFAULT_CHAT_GROUP,
 ) {
     companion object {
+        const val DEFAULT_AFTER_SALE_GROUP = "1137354980"
+        const val DEFAULT_CHAT_GROUP = "640609402"
+
         // Crypt.s("https://share.feijipan.com/s/gUy7qCeY")
         val DEFAULT_TUTORIAL_URL = Crypt.s("FWguk+IVl0t+H6NM/3+OcyLFvEjjACmoEnF1kL5I7R06BoFbww==")
 
@@ -803,6 +830,16 @@ data class LotteryScratch(
 )
 
 data class LotteryCheckin(val reward: Int, val points: Int)
+
+/** 一条中奖记录（/api/v1/lottery/my-prizes）。cardContent 只有卡密类奖品才有。 */
+data class MyPrize(
+    val id: Int,
+    val prizeName: String,
+    val kind: String,
+    val cardName: String,
+    val cardContent: String,
+    val createdAt: String,
+)
 
 data class LotteryRedeemResult(
     val kind: String,

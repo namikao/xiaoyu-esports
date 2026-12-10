@@ -139,6 +139,7 @@ import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.ui.platform.LocalContext
 import com.example.kernelsustyleuikit.app211.start.GameBridge
 import com.example.kernelsustyleuikit.app211.start.Injector
+import com.example.kernelsustyleuikit.app211.start.PoxiaoGroups
 import com.example.kernelsustyleuikit.app211.start.StartTab
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -283,6 +284,8 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         val cfg = Api.config()
         TutorialState.url = cfg.tutorialUrl
         TutorialState.mirrorUrl = cfg.tutorialMirrorUrl
+        PoxiaoGroups.afterSale = cfg.afterSaleGroup
+        PoxiaoGroups.chat = cfg.chatGroup
     }
 
     val surfaceColor = MaterialTheme.colorScheme.surface
@@ -510,6 +513,10 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         // 破晓参数 · 教学：整屏内置浏览器
         LotteryOverlayPop(TutorialState.open) {
             TutorialOverlay(onClose = { TutorialState.open = false })
+        }
+        // 我的中奖记录：设置页入口
+        LotteryOverlayPop(MyPrizesState.open) {
+            MyPrizesOverlay(session = session, onClose = { MyPrizesState.open = false })
         }
         AnnounceSheet(
             visible = announceOpen,
@@ -1246,15 +1253,32 @@ private fun SettingsTab(
             index = 0,
             onAction = onLogout,
         )
-        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 1)
+        SettingsGroup(hazeState, "福利", index = 1) {
+            SettingsRow(
+                icon = Icons.Rounded.Key,
+                title = "中奖记录",
+                subtitle = "抽中的卡密都在这里，可随时复制",
+                index = 0,
+                onClick = { MyPrizesState.open = true },
+                trailing = {
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.42f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 2)
         AppearanceGroup(
             hazeState = hazeState,
-            index = 2,
+            index = 3,
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        RootGroup(hazeState = hazeState, index = 3)
-        AboutGroup(hazeState = hazeState, index = 4, online = online, float = float)
+        RootGroup(hazeState = hazeState, index = 4)
+        AboutGroup(hazeState = hazeState, index = 5, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1397,7 +1421,12 @@ private fun AnnounceSheet(
                         ),
                     ),
             )
-            Column(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    // 玻璃白面会把文字压淡，铺一层 20% 黑保证公告正文可读
+                    .background(Color.Black.copy(alpha = 0.20f)),
+            ) {
                 Row(
                     Modifier
                         .fillMaxWidth()

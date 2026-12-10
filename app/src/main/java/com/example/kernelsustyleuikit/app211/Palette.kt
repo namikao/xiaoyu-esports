@@ -138,7 +138,7 @@ val BgGradient: Brush
     get() = Brush.verticalGradient(listOf(cs.background, cs.surfaceContainerLow))
 
 /* 反水公告配色（ti2.a / ti2.b） */
-val AnnounceAccent = Color(0xFF8EE4CF)
-val AnnounceBody = Color(0xFFB0C2C9)
-val AnnounceTitle = Color(0xFFF3F8FA)
+val AnnounceAccent = Color(0xFF9BE7FF)
+val AnnounceBody = Color.White.copy(alpha = 0.88f)
+val AnnounceTitle = Color(0xFF6EE7FF)
 val AnnouncePanelSurface = Color(0x3E252730)
