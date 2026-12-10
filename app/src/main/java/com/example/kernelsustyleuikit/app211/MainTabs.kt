@@ -159,7 +159,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kernelsustyleuikit.BuildConfig
 
-private const val SHOP_URL = "https://xynb.club/"
+// Crypt.s("https://xynb.club/")
+private val SHOP_URL = Crypt.s("FWguk+IVl0t1DqxctDKEYymA")
 
 /** UI 偏好：只放本地显示设置，和账号无关。 */
 private const val UI_PREFS = "xiaoyu_ui"

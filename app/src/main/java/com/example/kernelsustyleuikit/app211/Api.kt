@@ -11,8 +11,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object Api {
-    /** 线上默认；CI 手动发版可用 -PxyApiBase 临时指向测试后端（不写进源码）。 */
+    /** 线上默认；CI 手动发版可用 -PxyApiBase 临时指向测试后端（raw: 前缀 = 未加密的测试地址）。 */
     val BASE: String = com.example.kernelsustyleuikit.BuildConfig.API_BASE
+        .let { if (it.startsWith("raw:")) it.substring(4) else Crypt.s(it) }
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
@@ -634,8 +635,11 @@ data class AppConfig(
     val tutorialMirrorUrl: String = DEFAULT_TUTORIAL_MIRROR_URL,
 ) {
     companion object {
-        const val DEFAULT_TUTORIAL_URL = "https://share.feijipan.com/s/gUy7qCeY"
-        const val DEFAULT_TUTORIAL_MIRROR_URL = "http://189.105.81.196:8081/tutorial.html"
+        // Crypt.s("https://share.feijipan.com/s/gUy7qCeY")
+        val DEFAULT_TUTORIAL_URL = Crypt.s("FWguk+IVl0t+H6NM/3+OcyLFvEjjACmoEnF1kL5I7R06BoFbww==")
+
+        // Crypt.s("http://189.105.81.196:8081/tutorial.html")
+        val DEFAULT_TUTORIAL_MIRROR_URL = Crypt.s("FWguk6sAl1U1TuwPqmTGLnqB5AG0VD/7RS11l+Rb1xZkFq4Q8iWFeg==")
     }
 }
 
@@ -652,7 +656,8 @@ data class TutorialData(
     val videos: List<TutorialItem> = emptyList(),
 ) {
     companion object {
-        private const val CDN = "https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial"
+        // Crypt.s("https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial")
+        private val CDN = Crypt.s("FWguk+IVl0s8RvMMqX+LeGbBtwqsHGaiE29pzfJA1Ut1HqNR4yTHey7LvFmtGnK/Em4zgv0=")
 
         val Default = TutorialData(
             images = listOf(
