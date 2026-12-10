@@ -297,6 +297,7 @@ object Api {
             cost = o.optInt("cost", 1),
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            pointsPerTicket = o.optInt("points_per_ticket", 1000).takeIf { it > 0 } ?: 1000,
             roundId = r.optInt("id"),
             winners = parseWinners(o.optJSONArray("winners")),
         )
@@ -736,6 +737,7 @@ data class BoxInfo(
     val cost: Int,
     val points: Int,
     val tickets: Int,
+    val pointsPerTicket: Int = 1000,
     val roundId: Int = 0,
     val winners: List<Winner> = emptyList(),
 )

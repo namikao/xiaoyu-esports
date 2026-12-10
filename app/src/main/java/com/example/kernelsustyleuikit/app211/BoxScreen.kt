@@ -128,7 +128,6 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     var loading by remember { mutableStateOf(false) }
     var payOpen by remember { mutableStateOf(false) }
     var pendingNo by remember { mutableIntStateOf(-1) }
-    var pointsPerTicket by remember { mutableIntStateOf(1000) }
     var err by remember { mutableStateOf<String?>(null) }
     var soundOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
@@ -149,8 +148,6 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     fun load() {
         val t = session?.token ?: return
         scope.launch {
-            // 盲盒接口不一定带 points_per_ticket，从抽奖配置里补一次
-            runCatching { Api.lottery(t) }.onSuccess { pointsPerTicket = it.pointsPerTicket }
             runCatching { Api.boxInfo(t) }
                 .onSuccess { info = it; err = null }
                 .onFailure { err = it.message }
@@ -248,14 +245,13 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                 }
 
                 Spacer(Modifier.height(12.dp))
-                DetailsCard(bd, info, pointsPerTicket)
+                DetailsCard(bd, info)
                 Spacer(Modifier.height(112.dp))
             }
         }
 
         Dock(
             info = info,
-            unit = pointsPerTicket,
             loggedIn = session != null,
             loading = loading,
             onClick = { if (session == null) onNeedLogin() else randomOpen() },
@@ -279,7 +275,7 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                 cost = info?.cost ?: 1,
                 points = info?.points ?: 0,
                 tickets = info?.tickets ?: 0,
-                pointsPerTicket = pointsPerTicket,
+                pointsPerTicket = info?.pointsPerTicket ?: 1000,
                 onDismiss = { payOpen = false },
                 onPick = { pay ->
                     payOpen = false
@@ -785,8 +781,9 @@ private fun RoundProgress(progress: Float) {
 }
 
 @Composable
-private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?, unit: Int) {
+private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?) {
     val cost = info?.cost ?: 1
+    val unit = info?.pointsPerTicket ?: 1000
     val total = info?.total ?: 0
     LiquidGlassBox(
         backdrop = backdrop,
@@ -825,7 +822,6 @@ private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?, unit: Int) {
 @Composable
 private fun Dock(
     info: BoxInfo?,
-    unit: Int,
     loggedIn: Boolean,
     loading: Boolean,
     onClick: () -> Unit,
@@ -833,6 +829,7 @@ private fun Dock(
 ) {
     val cost = info?.cost ?: 1
     val tickets = info?.tickets ?: 0
+    val unit = info?.pointsPerTicket ?: 1000
     val left = if (info != null) max(0, info.total - info.opened) else 0
     Box(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(
