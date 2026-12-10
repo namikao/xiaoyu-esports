@@ -240,7 +240,7 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
                         Spacer(Modifier.height(4.dp))
                         SectionTitle("视频教程", "内置播放器 · 可全屏")
                     }
-                    itemsIndexed(videos) { i, _ ->
+                    itemsIndexed(videos, span = { _, _ -> GridItemSpan(maxLineSpan) }) { i, _ ->
                         Box(Modifier.fillMaxWidth()) {
                             if (ui.fullscreen != i) {
                                 videoContents[i](Modifier.fillMaxWidth().aspectRatio(16f / 9f))
