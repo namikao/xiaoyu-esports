@@ -655,7 +655,8 @@ private fun TutorialVideo(
             // 换 View（进出全屏）或离开页面：把进度交回会话
             runCatching { player?.let { session.position = it.currentPosition } }
             runCatching { player?.stopPlayback() }
-            if (TutorialVideoBus.active == item.url) TutorialVideoBus.active = null
+            // 进出全屏时播放中：别清 active，否则新 View 一挂上就被自己暂停
+            if (TutorialVideoBus.active == item.url && !session.playing) TutorialVideoBus.active = null
         }
     }
 
