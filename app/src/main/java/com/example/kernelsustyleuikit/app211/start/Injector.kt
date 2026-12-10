@@ -1,0 +1,224 @@
+package com.example.kernelsustyleuikit.app211.start
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * 真注入：把 assets 里的 AndKittyInjector 和选中的 SO 推到 /data/local/tmp/.xy，
+ * 用 su 执行（--memfd），注入后到 /proc/<pid>/maps 二次确认。
+ * assets 里的可执行文件不能直接 exec，/data/local/tmp 对 root 可读、SELinux 最省心。
+ */
+object Injector {
+    const val GAME_PKG = "com.ztgame.bob"
+    const val GAME_LABEL = "球球大作战"
+    private const val SU = "/system/bin/su"
+    private const val ASSET = "injector/arm64-v8a/andkittyinjector"
+    private const val WORK_DIR = "/data/local/tmp/.xy"
+    private const val BIN = "$WORK_DIR/andkittyinjector"
+
+    /** 一次 su 执行的结果；合并了 stdout/stderr。 */
+    data class Exec(val code: Int, val out: String, val timedOut: Boolean) {
+        val ok: Boolean get() = !timedOut && code == 0
+    }
+
+    data class Result(
+        val ok: Boolean,
+        val title: String,
+        val detail: String,
+        val log: String,
+        val pid: Int? = null,
+        val verified: Boolean = false,
+    )
+
+    fun rootAvailable(): Boolean = File(SU).exists()
+
+    /** su 执行一条命令，超时强杀并返回已读到的输出。 */
+    fun exec(cmd: String, timeoutMs: Long): Exec {
+        val p = runCatching {
+            ProcessBuilder(SU, "-c", cmd).redirectErrorStream(true).start()
+        }.getOrNull() ?: return Exec(-1, "无法执行 su", false)
+
+        val out = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    synchronized(out) { out.append(line).append('\n') }
+                }
+            }
+        }.apply { isDaemon = true }
+        reader.start()
+
+        val done = runCatching { p.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!done) {
+            p.destroy()
+            runCatching { p.waitFor(1, TimeUnit.SECONDS) }
+            p.destroyForcibly()
+        }
+        reader.join(800)
+        val text = synchronized(out) { out.toString() }.trim()
+        val code = if (done) runCatching { p.exitValue() }.getOrDefault(-1) else -1
+        return Exec(code, text, !done)
+    }
+
+    /** 球球的 pid；没运行或没 root 返回 null。 */
+    fun pidOf(): Int? = exec("pidof $GAME_PKG", 4000).out
+        .lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.toIntOrNull() != null }
+        ?.toIntOrNull()
+
+    fun safeName(name: String): String =
+        name.filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
+            .ifBlank { "xy_local.so" }
+
+    /** 复制注入器 + SO 到 /data/local/tmp/.xy；返回 null 表示成功，否则是可读原因。 */
+    fun stage(ctx: Context, so: File): String? {
+        val local = File(ctx.filesDir, "injector/andkittyinjector")
+        try {
+            local.parentFile?.mkdirs()
+            ctx.assets.open(ASSET).use { input ->
+                local.outputStream().use { input.copyTo(it) }
+            }
+        } catch (_: Exception) {
+            return "安装包缺少注入器（assets/injector/…）：正式包由 CI 生成"
+        }
+        val name = safeName(so.name)
+        val r = exec(
+            "mkdir -p '$WORK_DIR'" +
+                " && cp '${local.absolutePath}' '$BIN' && chmod 755 '$BIN'" +
+                " && cp '${so.absolutePath}' '$WORK_DIR/$name' && chmod 644 '$WORK_DIR/$name'" +
+                " && echo XY_OK",
+            15_000,
+        )
+        if (r.timedOut) return "推送注入器超时：Root 没响应（su 是否被拒绝？）"
+        if (!r.out.contains("XY_OK")) return "推送失败：${firstLine(r.out) ?: "su 退出码 ${r.code}"}"
+        return null
+    }
+
+    /**
+     * [watch] = true：注入器先监听进程启动，调用方随后拉起游戏；
+     * false：直接 attach 已经在跑的进程。
+     */
+    suspend fun inject(
+        ctx: Context,
+        so: File,
+        watch: Boolean,
+        phase: (String) -> Unit = {},
+    ): Result = withContext(Dispatchers.IO) {
+        if (!rootAvailable()) {
+            return@withContext fail("需要 Root", "设备上没有 /system/bin/su，未 Root 不能注入")
+        }
+        phase("推送注入器与 SO")
+        val prep = stage(ctx, so)
+        if (prep != null) return@withContext fail("准备失败", prep)
+
+        val name = safeName(so.name)
+        // 唯一 memfd 名：同设备上别的工具可能已经注入同名 SO，靠名字区分这次注入
+        val tag = "xy" + System.currentTimeMillis() % 1_000_000L + "-" + name.take(28)
+        phase(if (watch) "等待游戏进程启动" else "attach 到运行中的游戏")
+        val cmd = buildString {
+            append("'$BIN' --package $GAME_PKG --memfd --memfd-name '$tag'")
+            append(" --libs '$WORK_DIR/$name'")
+            if (watch) append(" --watch --timeout 10000") else append(" --timeout 5000")
+        }
+        val r = exec(cmd, if (watch) 45_000 else 25_000)
+        if (r.timedOut) {
+            return@withContext fail(
+                "注入超时",
+                if (watch) "等游戏启动 45 秒仍未成功" else "attach 25 秒没返回",
+                r.out,
+                pidOf(),
+            )
+        }
+
+        phase("核对 /proc/<pid>/maps")
+        val pid = pidOf()
+        val verified = pid != null && mapsHas(pid, tag)
+
+        val log = "\$ su -c $cmd\n" + r.out
+        if (r.code == 0 && !r.out.contains("Injection failed", ignoreCase = true)) {
+            Result(
+                ok = true,
+                title = "注入成功",
+                detail = if (verified) {
+                    "已在 PID $pid 的 maps 里确认这次注入（$tag）"
+                } else {
+                    "注入器报告成功；进程可能已退出，无法二次确认"
+                },
+                log = log,
+                pid = pid,
+                verified = verified,
+            )
+        } else {
+            fail("注入失败", reason(r.out, r.code, watch), log, pid)
+        }
+    }
+
+    private fun mapsHas(pid: Int, name: String): Boolean {
+        val r = exec("grep -c -- '/memfd:$name' /proc/$pid/maps", 4000)
+        return (r.out.trim().toIntOrNull() ?: 0) > 0
+    }
+
+    private fun reason(out: String, code: Int, watch: Boolean): String = when {
+        out.contains("Permission denied", true) || out.contains("Operation not permitted", true) ->
+            "attach 被拒绝：Root 未授权，或游戏有反调试保护"
+        out.contains("Couldn't find process ID", true) ->
+            "没找到游戏进程，请先启动$GAME_LABEL"
+        out.contains("Failed to monitor", true) ->
+            "进程监控失败：注入器需要 root 才能接收系统进程事件"
+        out.contains("memfd_create failed", true) ->
+            "设备内核不支持 memfd，换一台设备或用 --free 模式"
+        out.contains("Unknown argument", true) ->
+            "注入器版本不匹配（不支持 --memfd-name），请更新 APK"
+        watch && code != 0 -> "等游戏启动时注入失败（详见日志）"
+        else -> "注入器退出码 $code"
+    }
+
+    private fun firstLine(text: String): String? =
+        text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(120)
+
+    private fun fail(title: String, detail: String, log: String = "", pid: Int? = null) =
+        Result(false, title, detail, log, pid)
+}
+
+/** 球球的安装/版本/启动。 */
+object GameBridge {
+    fun installed(ctx: Context): Boolean {
+        val pm = ctx.packageManager
+        // 三种查法兜底：个别 ROM 上 getApplicationInfo 会被包可见性/隐藏策略挡掉
+        return runCatching { pm.getPackageInfo(Injector.GAME_PKG, 0) }.isSuccess ||
+            runCatching { pm.getApplicationInfo(Injector.GAME_PKG, 0) }.isSuccess ||
+            pm.getLaunchIntentForPackage(Injector.GAME_PKG) != null
+    }
+
+    fun versionName(ctx: Context): String? =
+        runCatching { ctx.packageManager.getPackageInfo(Injector.GAME_PKG, 0).versionName }.getOrNull()
+
+    fun launch(ctx: Context): Boolean {
+        val pm = ctx.packageManager
+        val intent = pm.getLaunchIntentForPackage(Injector.GAME_PKG)
+            ?: Intent().setClassName(Injector.GAME_PKG, "com.ztgame.bob.policy.PolicyActivity")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { ctx.startActivity(intent); true }.getOrDefault(false)
+    }
+}
+
+/** 下载下来的 APK 交给系统安装器（FileProvider 暴露 files/ 下的文件）。 */
+object GameInstaller {
+    fun dir(ctx: Context): File = File(ctx.filesDir, "game").apply { mkdirs() }
+
+    /** 返回错误文本；null 表示已拉起安装器。 */
+    fun install(ctx: Context, apk: File): String? = runCatching {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(intent)
+        null
+    }.getOrElse { it.message ?: "打不开系统安装器" }
+}

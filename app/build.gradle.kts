@@ -17,6 +17,10 @@ val androidSourceCompatibility = rootProject.extra["androidSourceCompatibility"]
 val androidTargetCompatibility = rootProject.extra["androidTargetCompatibility"] as JavaVersion
 val managerVersionCode = rootProject.extra["managerVersionCode"] as Int
 val managerVersionName = rootProject.extra["managerVersionName"] as String
+// 线上默认；CI 手动发版可用 -PxyApiBase 临时指向测试后端（不写进源码）
+val apiBase = (findProperty("xyApiBase") as String?)
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "http://189.105.81.196:8080"
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -81,6 +85,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("boolean", "IS_PR_BUILD", isPrBuild.toString())
+        buildConfigField("String", "API_BASE", "\"$apiBase\"")
 
         // 与 Aevum 一致：arm64 下带 askua.so，nativeLibraryDir 可被 Unity 预加载
         ndk {

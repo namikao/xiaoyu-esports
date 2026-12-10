@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,7 +31,7 @@ object RootChecker {
     private const val SP = "app211_root"
     private const val K_KIND = "kind"
     private const val K_VERSION = "version"
-    private const val TIMEOUT_MS = 3000L
+    private const val TIMEOUT_MS = 15_000L
 
     // 一次授权里同时问版本和目录，省掉多次 su 弹窗。
     private const val PROBE =
@@ -71,18 +70,12 @@ object RootChecker {
     }
 
     private fun probe(): RootStatus {
-        if (!File(SU).exists()) return RootStatus.NotRooted
-        val out = runSu(PROBE) ?: return RootStatus.Denied
-        if (!UID0.containsMatchIn(out)) return RootStatus.Denied
-        return RootStatus.Rooted(parseVersion(out))
-    }
-
-    /** 超时/异常返回 null（内部会杀掉进程）。 */
-    private fun runSu(cmd: String): String? {
+        // 不能用 File(SU).exists() 判断：部分 Root 方案（APatch / KernelSU 隐藏功能）
+        // 会把 su 做成无标签文件，普通应用 stat 得到 false，但拿到授权后仍可执行。
         val p = runCatching {
-            ProcessBuilder(SU, "-c", cmd).redirectErrorStream(true).start()
-        }.getOrNull() ?: return null
-        return try {
+            ProcessBuilder(SU, "-c", PROBE).redirectErrorStream(true).start()
+        }.getOrNull() ?: return RootStatus.NotRooted
+        val out = try {
             if (!p.waitFor(TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly()
                 null
@@ -92,7 +85,9 @@ object RootChecker {
         } catch (_: Throwable) {
             p.destroyForcibly()
             null
-        }
+        } ?: return RootStatus.Denied
+        if (!UID0.containsMatchIn(out)) return RootStatus.Denied
+        return RootStatus.Rooted(parseVersion(out))
     }
 
     private fun parseVersion(out: String): String? {
@@ -100,13 +95,14 @@ object RootChecker {
         val lines = tail.lines().map { it.trim() }.filter { it.isNotEmpty() }
         // su -v 是绝对路径之外的第一行；不支持的实现会给空，此时第一行是 ls 的路径。
         val suV = lines.firstOrNull { !it.startsWith("/") }
+        // 先信 su -v 的自报（APatch 也会带 ksu 目录，别被目录名带偏）
         val manager = when {
-            lines.any { it.endsWith("/magisk") } -> "Magisk"
-            lines.any { it == "/data/adb/ksu" || it == "/data/adb/ksud" } -> "KernelSU"
-            lines.any { it == "/data/adb/ap" || it == "/data/adb/apd" } -> "APatch"
+            suV?.contains("APATCH", true) == true -> "APatch"
             suV?.contains("MAGISK", true) == true -> "Magisk"
             suV?.contains("KSU", true) == true -> "KernelSU"
-            suV?.contains("APATCH", true) == true -> "APatch"
+            lines.any { it.endsWith("/magisk") } -> "Magisk"
+            lines.any { it == "/data/adb/ap" || it == "/data/adb/apd" } -> "APatch"
+            lines.any { it == "/data/adb/ksu" || it == "/data/adb/ksud" } -> "KernelSU"
             else -> null
         }
         val number = suV?.let { NUM.find(it)?.value }
