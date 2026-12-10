@@ -74,12 +74,21 @@ func (c *Client) share() string {
 	return DefaultShare
 }
 
+// 蓝奏以前把这些值写成固定变量名，留作兜底。
+const (
+	fallbackT = "iay01h"
+	fallbackK = "_gwc3a"
+)
+
 var (
 	reFid  = regexp.MustCompile(`filemoreajax\.php\?file=(\d+)`)
 	reUid  = regexp.MustCompile(`'uid':\s*'(\d+)'`)
 	rePuid = regexp.MustCompile(`'puid':\s*'([^']+)'`)
-	reT    = regexp.MustCompile(`var iay01h = '([^']+)'`)
-	reK    = regexp.MustCompile(`var _gwc3a = '([^']+)'`)
+	// 变量名每次随机生成，data 里用名字引用：'t':ib4fit, 'k':_h2rkm
+	reTName = regexp.MustCompile(`'t'\s*:\s*'?([A-Za-z_]\w*)`)
+	reKName = regexp.MustCompile(`'k'\s*:\s*'?([A-Za-z_]\w*)`)
+	// 页面里所有 var x = '...' 声明，按名查值
+	reVarDecl = regexp.MustCompile(`var\s+([A-Za-z_]\w*)\s*=\s*'([^']*)'`)
 
 	reTPHref  = regexp.MustCompile(`/tp/[^'"\s]+`)
 	reHyggid  = regexp.MustCompile(`var hyggid = '([^']+)'`)
@@ -96,6 +105,13 @@ type shareParams struct {
 }
 
 func parseShareParams(html string) shareParams {
+	decls := map[string]string{}
+	for _, m := range reVarDecl.FindAllStringSubmatch(html, -1) {
+		if _, ok := decls[m[1]]; !ok {
+			decls[m[1]] = m[2]
+		}
+	}
+
 	var p shareParams
 	if m := reFid.FindStringSubmatch(html); m != nil {
 		p.Fid = m[1]
@@ -106,13 +122,35 @@ func parseShareParams(html string) shareParams {
 	if m := rePuid.FindStringSubmatch(html); m != nil {
 		p.Puid = m[1]
 	}
-	if m := reT.FindStringSubmatch(html); m != nil {
-		p.T = m[1]
-	}
-	if m := reK.FindStringSubmatch(html); m != nil {
-		p.K = m[1]
-	}
+	p.T = varByName(html, reTName, decls, fallbackT)
+	p.K = varByName(html, reKName, decls, fallbackK)
 	return p
+}
+
+// varByName 先用 data 里引用的变量名取值，取不到再退回旧版写死的名字。
+func varByName(html string, nameRe *regexp.Regexp, decls map[string]string, fallback string) string {
+	if m := nameRe.FindStringSubmatch(html); m != nil {
+		if v := decls[m[1]]; v != "" {
+			return v
+		}
+	}
+	return decls[fallback]
+}
+
+// missing 列出缺的参数名，好让报错说清是哪个没解析出来。
+func (p shareParams) missing() string {
+	var miss []string
+	add := func(name, v string) {
+		if v == "" {
+			miss = append(miss, name)
+		}
+	}
+	add("fid", p.Fid)
+	add("uid", p.Uid)
+	add("puid", p.Puid)
+	add("t", p.T)
+	add("k", p.K)
+	return strings.Join(miss, "/")
 }
 
 // ParseSize 把蓝奏的 "167.8 M" 换成字节数；认不出来返回 0。
@@ -172,8 +210,8 @@ func (c *Client) List() ([]File, error) {
 		return nil, err
 	}
 	p := parseShareParams(html)
-	if p.Fid == "" || p.Puid == "" || p.K == "" {
-		return nil, errors.New("分享页解析失败：没找到文件列表参数（分享可能失效或需要密码）")
+	if miss := p.missing(); miss != "" {
+		return nil, fmt.Errorf("分享页解析失败：缺少参数 %s（分享可能失效或需要密码）", miss)
 	}
 	endpoint := u.Scheme + "://" + u.Host + "/filemoreajax.php?file=" + p.Fid
 
