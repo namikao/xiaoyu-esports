@@ -224,7 +224,7 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val so = if (local != null) File(local.path) else downloadLib(lib!!)
                 val running = withContext(Dispatchers.IO) { Injector.pidOf() } != null
-                // 没在跑就交给注入器自己 --launch 拉起：libly 必须赶在 Unity/JNI 初始化前注入
+                // 没在跑就由 App 自己拉起游戏，进程出现 2 秒后热注入（不再用注入器的 --launch 等 60 秒）
                 result = Injector.inject(ctx, so, launch = !running) { postBusy(it) }
                 refreshGame()
             } catch (e: Exception) {

@@ -109,8 +109,9 @@ object Injector {
     }
 
     /**
-     * [launch] = true：游戏没在跑，由注入器自己 `--launch --delay 1000000` 拉起并早期注入
-     * （libly 要赶在 Unity/JNI 初始化前 hook，`--watch` 挂不上）；
+     * [launch] = true：游戏没在跑，由 App 自己 startActivity 拉起，再轮询 pidof 等进程出现，
+     * 进程出现 2 秒后热注入。不用注入器的 `--launch`：它要等进程「离开 zygote domain」，
+     * 慢机器上这个条件迟迟不满足，会一直卡到 60 秒超时才回退。
      * false：直接 attach 已经在跑的进程。
      */
     suspend fun inject(
@@ -126,55 +127,41 @@ object Injector {
         val prep = stage(ctx, so)
         if (prep != null) return@withContext fail("准备失败", prep)
 
-        val target = if (launch) null else pidOf()
-        if (!launch && target == null) {
-            return@withContext fail("注入失败", "没找到${GAME_LABEL}的进程，请重试")
+        var pid = pidOf()
+        if (launch) {
+            if (pid == null) {
+                if (!GameBridge.installed(ctx)) {
+                    return@withContext fail("游戏未安装", "没找到${GAME_LABEL}，去「游戏版本」下载安装")
+                }
+                phase("正在启动游戏，进程出现后立即注入（约 3–5 秒）")
+                if (!GameBridge.launch(ctx)) {
+                    return@withContext fail("启动失败", "打不开${GAME_LABEL}，请手动启动后再点注入")
+                }
+                pid = waitForPid(20_000)
+                    ?: return@withContext fail(
+                        "启动超时",
+                        "20 秒内没等到${GAME_LABEL}的进程，请手动打开游戏后再点注入",
+                    )
+                // 让 Unity 至少完成初始装载再 attach
+                Thread.sleep(2_000)
+            }
         }
+        val target = pid
+            ?: return@withContext fail("注入失败", "没找到${GAME_LABEL}的进程，请先启动游戏")
         val name = safeName(so.name)
         // 唯一 memfd 名：同设备上别的工具可能已经注入同名 SO，靠名字区分这次注入
         val tag = "xy" + System.currentTimeMillis() % 1_000_000L + "-" + name.take(28)
-        phase(if (launch) "正在启动游戏并注入（冷启动可能要 30–60 秒）" else "attach 到运行中的游戏")
-        val base = "'$BIN' " + (if (launch) "--package $GAME_PKG" else "--pid $target") +
-            " --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag'"
-        var cmd = base + if (launch) " --launch --delay 1000000 --timeout 60000" else " --timeout 5000"
-        var r = exec(cmd, if (launch) 70_000 else 25_000)
-        var log = "\$ su -c $cmd\n" + r.out
-        var pid = target
-        var fellBack = false
-
-        // 冷启动可能超过注入器的 60 秒等待：它退出时游戏往往已经起来了，
-        // 这时直接热注入，不让用户再手点一次。
-        if (launch && (r.timedOut || r.code != 0 || r.out.contains("Injection failed", ignoreCase = true))) {
-            val hot = pidOf()
-            if (hot != null) {
-                fellBack = true
-                pid = hot
-                val line = "启动注入超时，游戏已启动，改为热注入"
-                log += "\n$line\n"
-                phase(line)
-                cmd = "'$BIN' --pid $hot --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag' --timeout 15000"
-                r = exec(cmd, 25_000)
-                log += "\$ su -c $cmd\n" + r.out
-            }
-        }
+        phase("注入到 PID $target")
+        val cmd = "'$BIN' --pid $target --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag' --timeout 15000"
+        val r = exec(cmd, 25_000)
+        val log = "\$ su -c $cmd\n" + r.out
 
         if (r.timedOut) {
-            return@withContext fail(
-                "注入超时",
-                when {
-                    fellBack -> "热注入 25 秒没返回"
-                    launch -> "启动并注入 70 秒仍未返回"
-                    else -> "attach 25 秒没返回"
-                },
-                log,
-                pidOf(),
-            )
+            return@withContext fail("注入超时", "热注入 25 秒没返回", log, pidOf())
         }
 
         phase("核对 /proc/<pid>/maps")
-        // --launch 是注入器自己拉起进程，游戏要几百毫秒才出现；等到了再查 maps
-        if (launch && pid == null) pid = waitForPid(12_000)
-        val verified = pid != null && mapsHas(pid, tag)
+        val verified = mapsHas(target, tag)
 
         if (r.code == 0 && !r.out.contains("Injection failed", ignoreCase = true)) {
             Result(
@@ -194,7 +181,7 @@ object Injector {
         }
     }
 
-    /** 注入器拉起游戏后，等进程真正出现（最多 [timeoutMs]）。 */
+    /** App 拉起游戏后，轮询等进程真正出现（最多 [timeoutMs]）。 */
     private fun waitForPid(timeoutMs: Long): Int? {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
