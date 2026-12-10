@@ -658,7 +658,11 @@ private fun TutorialVideo(
     DisposableEffect(Unit) {
         onDispose {
             // 换 View（进出全屏）或离开页面：把进度交回会话
-            if (prepared) runCatching { player?.let { session.position = it.currentPosition } }
+            if (prepared) {
+                runCatching {
+                    player?.let { if (it.currentPosition > 0) session.position = it.currentPosition }
+                }
+            }
             runCatching { player?.stopPlayback() }
             // 进出全屏时播放中：别清 active，否则新 View 一挂上就被自己暂停
             if (TutorialVideoBus.active == item.url && !session.playing) TutorialVideoBus.active = null
@@ -694,7 +698,6 @@ private fun TutorialVideo(
                 }
             },
             modifier = Modifier.fillMaxSize(),
-            onRelease = { it.stopPlayback() },
         )
 
         // 底部渐变 + 控制条
