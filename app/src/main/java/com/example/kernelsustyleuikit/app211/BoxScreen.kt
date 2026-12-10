@@ -126,6 +126,9 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     var stage by remember { mutableStateOf<BoxOpened?>(null) }
     var hiddenNo by remember { mutableIntStateOf(-1) }
     var loading by remember { mutableStateOf(false) }
+    var payOpen by remember { mutableStateOf(false) }
+    var pendingNo by remember { mutableIntStateOf(-1) }
+    var pointsPerTicket by remember { mutableIntStateOf(1000) }
     var err by remember { mutableStateOf<String?>(null) }
     var soundOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
@@ -146,6 +149,8 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     fun load() {
         val t = session?.token ?: return
         scope.launch {
+            // 盲盒接口不一定带 points_per_ticket，从抽奖配置里补一次
+            runCatching { Api.lottery(t) }.onSuccess { pointsPerTicket = it.pointsPerTicket }
             runCatching { Api.boxInfo(t) }
                 .onSuccess { info = it; err = null }
                 .onFailure { err = it.message }
@@ -155,14 +160,24 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     LaunchedEffect(session?.token) { load() }
 
     fun openBox(no: Int) {
-        val s = session ?: run { onNeedLogin(); return }
+        if (session == null) {
+            onNeedLogin()
+            return
+        }
         if (loading) return
+        // 先让玩家选券还是积分，选完再请求
+        pendingNo = no
+        payOpen = true
+    }
+
+    fun doOpen(no: Int, pay: String) {
+        val s = session ?: run { onNeedLogin(); return }
         loading = true
         err = null
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         if (soundOn) WheelSound.boxOpen()
         scope.launch {
-            runCatching { Api.boxOpen(s.token, no) }
+            runCatching { Api.boxOpen(s.token, no, pay) }
                 .onSuccess { r ->
                     hiddenNo = no
                     stage = r
@@ -189,7 +204,13 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            AppTopBar(soundOn = soundOn, onBack = onClose, onSound = { soundOn = !soundOn })
+            AppTopBar(
+                soundOn = soundOn,
+                onBack = onClose,
+                onSound = { soundOn = !soundOn },
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+            )
 
             Column(
                 Modifier
@@ -227,13 +248,14 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                 }
 
                 Spacer(Modifier.height(12.dp))
-                DetailsCard(bd, info)
+                DetailsCard(bd, info, pointsPerTicket)
                 Spacer(Modifier.height(112.dp))
             }
         }
 
         Dock(
             info = info,
+            unit = pointsPerTicket,
             loggedIn = session != null,
             loading = loading,
             onClick = { if (session == null) onNeedLogin() else randomOpen() },
@@ -247,6 +269,22 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                 onDone = {
                     stage = null
                     hiddenNo = -1
+                },
+            )
+        }
+
+        if (payOpen) {
+            PaySheet(
+                backdrop = bd,
+                cost = info?.cost ?: 1,
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+                pointsPerTicket = pointsPerTicket,
+                onDismiss = { payOpen = false },
+                onPick = { pay ->
+                    payOpen = false
+                    val no = pendingNo
+                    if (no > 0) doOpen(no, pay)
                 },
             )
         }
@@ -289,7 +327,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-internal fun AppTopBar(soundOn: Boolean, onBack: () -> Unit, onSound: () -> Unit) {
+internal fun AppTopBar(
+    soundOn: Boolean,
+    onBack: () -> Unit,
+    onSound: () -> Unit,
+    points: Int? = null,
+    tickets: Int? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -307,6 +351,12 @@ internal fun AppTopBar(soundOn: Boolean, onBack: () -> Unit, onSound: () -> Unit
             Text("返回", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.weight(1f))
+        if (points != null && tickets != null) {
+            BalancePill("积分", points, GameGold)
+            Spacer(Modifier.width(6.dp))
+            BalancePill("券", tickets, Color(0xFF9BE7FF))
+            Spacer(Modifier.width(6.dp))
+        }
         Box(
             Modifier
                 .size(40.dp)
@@ -735,7 +785,7 @@ private fun RoundProgress(progress: Float) {
 }
 
 @Composable
-private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?) {
+private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?, unit: Int) {
     val cost = info?.cost ?: 1
     val total = info?.total ?: 0
     LiquidGlassBox(
@@ -759,7 +809,7 @@ private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?) {
             Spacer(Modifier.height(10.dp))
             Text(
                 "每轮 $total 个盲盒，拆到哪个全看运气。\n" +
-                    "每拆 1 盒消耗 $cost 张抽奖券，积分和抽奖券直接到账。\n" +
+                    "每拆 1 盒消耗 $cost 张抽奖券或 ${cost * unit} 积分（1 张券 = $unit 积分），积分和抽奖券直接到账。\n" +
                     "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
                     "盒子拆完自动开下一轮，理性消费，量力而行。",
                 color = Color.White.copy(alpha = 0.78f),
@@ -775,6 +825,7 @@ private fun DetailsCard(backdrop: Backdrop, info: BoxInfo?) {
 @Composable
 private fun Dock(
     info: BoxInfo?,
+    unit: Int,
     loggedIn: Boolean,
     loading: Boolean,
     onClick: () -> Unit,
@@ -816,7 +867,7 @@ private fun Dock(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        if (loggedIn) "消耗 $cost 张抽奖券 · 余 $tickets 张" else "登录就能开拆",
+                        if (loggedIn) "$cost 张券 或 ${cost * unit} 积分 · 券余 $tickets" else "登录就能开拆",
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 11.sp,
                     )
