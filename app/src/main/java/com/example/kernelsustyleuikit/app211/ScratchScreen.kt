@@ -145,7 +145,6 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
 
     fun start() {
         val s = session ?: run { onNeedLogin(); return }
-        android.util.Log.i("XYPAY", "scratch start loading=$loading revealed=$revealed free=${info?.scratchFree}")
         if (loading) return
         if (card != null && !revealed) return
         // 每天首次免费，不弹支付；之后先让玩家选券还是积分

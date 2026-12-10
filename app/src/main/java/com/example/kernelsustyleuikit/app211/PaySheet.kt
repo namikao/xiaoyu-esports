@@ -50,7 +50,6 @@ internal fun PaySheet(
     val needPoints = cost * unit
     val ticketOk = tickets >= cost
     val pointOk = points >= needPoints
-    android.util.Log.i("XYPAY", "PaySheet compose cost=$cost points=$points tickets=$tickets")
 
     // 不做入场动画：曾出现 alpha 卡在 0、弹层看不见却照样吃掉点击，宁可直出
     Box(
