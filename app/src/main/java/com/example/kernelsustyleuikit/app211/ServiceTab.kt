@@ -69,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,8 +80,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -102,6 +101,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
@@ -122,6 +122,11 @@ object ServiceChatState {
     var target by mutableStateOf<ServiceTarget?>(null)
 }
 
+/** ServiceTab 收到的壁纸层；聊天浮层在 MainTabs 里是它的兄弟节点，只能从这里取。 */
+private object ServiceWallpaper {
+    var backdrop: Backdrop? = null
+}
+
 private val UnreadRed = Color(0xFFFF3B5C)
 private val ChatInk = Color(0xFFE7E9EA)
 
@@ -131,7 +136,6 @@ private val ChatInk = Color(0xFFE7E9EA)
  * 两边都有红色未读角标，点进会话读掉就清零。
  */
 @Composable
-@Suppress("UNUSED_PARAMETER") // 背景改成自带光斑底，MainTabs 传进来的壁纸 backdrop 不再用
 fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdrop) {
     var agents by remember { mutableStateOf<List<ServiceAgent>>(emptyList()) }
     var meAgent by remember { mutableStateOf(false) }
@@ -139,6 +143,9 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
     var loading by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    // 聊天浮层与这里不是同一棵子树，只能把壁纸层交出去
+    SideEffect { ServiceWallpaper.backdrop = backdrop }
 
     fun refresh() {
         scope.launch {
@@ -176,14 +183,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
     }
 
     Box(Modifier.fillMaxSize()) {
-        // 列表页和私聊同一套底色，卡片玻璃采样这层，不再采手机壁纸
-        val bd = rememberLayerBackdrop {
-            drawRect(Color(0xFF070A12))
-            drawContent()
-        }
-        Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            ServiceAurora(Modifier.fillMaxSize())
-        }
+        // 壁纸层：采样 MainTabs 那层，列表内容画在它上面（只让背景进离屏层，列表不跟着重绘）
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBackdrop(backdrop = backdrop, shape = { RectangleShape }, effects = {}),
+        )
+        // 很淡的深色罩：白字在任意壁纸上都能读，但壁纸仍然透出来
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
         Column(Modifier.fillMaxSize().imePadding()) {
             PageHead(
                 title = if (meAgent) "我的会话" else "客服",
@@ -191,7 +198,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
             )
 
             if (session == null) {
-                LoginHintCard(backdrop = bd, onNeedLogin = onNeedLogin)
+                LoginHintCard(backdrop = backdrop, onNeedLogin = onNeedLogin)
             }
 
             val wide = rememberWideScreen()
@@ -206,7 +213,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         item { ServiceEmptyState("还没有用户找你", "用户发来的私信都会出现在这里") }
                     }
                     itemsIndexed(inbox, key = { _, t -> t.threadId }) { i, t ->
-                        ThreadRow(t, i, bd) { ServiceChatState.target = ServiceTarget.WithThread(t) }
+                        ThreadRow(t, i, backdrop) { ServiceChatState.target = ServiceTarget.WithThread(t) }
                     }
                 } else {
                     when {
@@ -216,14 +223,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         }
                     }
                     itemsIndexed(agents, key = { _, a -> a.id }) { i, a ->
-                        AgentRow(a, i, bd) {
+                        AgentRow(a, i, backdrop) {
                             if (session == null) onNeedLogin()
                             else ServiceChatState.target = ServiceTarget.WithAgent(a)
                         }
                     }
                 }
                 item {
-                    RankCard(bd) { QiuqiuState.open = true }
+                    RankCard(backdrop) { QiuqiuState.open = true }
                 }
                 if (err != null) {
                     item {
@@ -774,43 +781,6 @@ private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
     )
 }
 
-/**
- * 客服页 / 私聊统一底色：深蓝垂直渐变 + 三个缓慢漂移的径向光斑。
- * 不采样手机壁纸，光斑只用 graphicsLayer 平移（每帧不重组）。
- */
-@Composable
-private fun ServiceAurora(modifier: Modifier = Modifier) {
-    val drift = rememberInfiniteTransition(label = "aurora")
-    val t by drift.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(14_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "drift",
-    )
-    fun Modifier.glow(color: Color, x: Float, y: Float, radius: Float, dir: Float) = this
-        .graphicsLayer {
-            translationX = (t - 0.5f) * 0.03f * size.width * dir
-            translationY = (t - 0.5f) * 0.03f * size.height * dir
-        }
-        .drawBehind {
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(color, color.copy(alpha = 0f)),
-                    center = Offset(size.width * x, size.height * y),
-                    radius = size.minDimension * radius,
-                ),
-            )
-        }
-
-    Box(
-        modifier.background(Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF0B1020)))),
-    ) {
-        Box(Modifier.fillMaxSize().glow(Color(0x297C5CFF), 0.18f, 0.10f, 0.95f, 1f))
-        Box(Modifier.fillMaxSize().glow(Color(0x1A2FD8FF), 0.92f, 0.42f, 0.80f, -1f))
-        Box(Modifier.fillMaxSize().glow(Color(0x12FFB547), 0.45f, 0.98f, 0.85f, 0.6f))
-    }
-}
-
 @Composable
 private fun ChatScaffold(
     avatar: String,
@@ -850,7 +820,8 @@ private fun ChatScaffold(
     val bgAlpha by animateFloatAsState(if (entered) 1f else 0f, tween(320), label = "chatBg")
     val accent = MaterialTheme.colorScheme.primary
 
-    // 聊天背景单独一层给顶栏/输入栏玻璃采样（只采这层深色光斑，不采壁纸）
+    // 聊天背景：铺壁纸（MainTabs 那层的采样），再压一层淡黑；顶栏/输入栏玻璃采这层
+    val wallpaper = ServiceWallpaper.backdrop
     val bd = rememberLayerBackdrop {
         drawRect(Color(0xFF070A12))
         drawContent()
@@ -890,7 +861,16 @@ private fun ChatScaffold(
                 .layerBackdrop(bd)
                 .graphicsLayer { alpha = bgAlpha },
         ) {
-            ServiceAurora(Modifier.fillMaxSize())
+            val wp = wallpaper
+            if (wp != null) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBackdrop(backdrop = wp, shape = { RectangleShape }, effects = {}),
+                )
+            }
+            // 淡黑罩：壁纸亮的时候白字也能读
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
         }
 
         Column(Modifier.fillMaxSize().imePadding()) {
