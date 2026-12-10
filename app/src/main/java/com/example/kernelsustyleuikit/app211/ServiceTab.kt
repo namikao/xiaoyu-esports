@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import dev.chrisbanes.haze.HazeState
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -136,7 +137,7 @@ private val ChatInk = Color(0xFFE7E9EA)
  * 两边都有红色未读角标，点进会话读掉就清零。
  */
 @Composable
-fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdrop) {
+fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdrop, hazeState: HazeState) {
     var agents by remember { mutableStateOf<List<ServiceAgent>>(emptyList()) }
     var meAgent by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf<List<ServiceThread>>(emptyList()) }
@@ -198,7 +199,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
             )
 
             if (session == null) {
-                LoginHintCard(backdrop = backdrop, onNeedLogin = onNeedLogin)
+                LoginHintCard(hazeState = hazeState, onNeedLogin = onNeedLogin)
             }
 
             val wide = rememberWideScreen()
@@ -213,7 +214,7 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         item { ServiceEmptyState("还没有用户找你", "用户发来的私信都会出现在这里") }
                     }
                     itemsIndexed(inbox, key = { _, t -> t.threadId }) { i, t ->
-                        ThreadRow(t, i, backdrop) { ServiceChatState.target = ServiceTarget.WithThread(t) }
+                        ThreadRow(t, i, hazeState) { ServiceChatState.target = ServiceTarget.WithThread(t) }
                     }
                 } else {
                     when {
@@ -223,14 +224,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         }
                     }
                     itemsIndexed(agents, key = { _, a -> a.id }) { i, a ->
-                        AgentRow(a, i, backdrop) {
+                        AgentRow(a, i, hazeState) {
                             if (session == null) onNeedLogin()
                             else ServiceChatState.target = ServiceTarget.WithAgent(a)
                         }
                     }
                 }
                 item {
-                    RankCard(backdrop) { QiuqiuState.open = true }
+                    RankCard(hazeState) { QiuqiuState.open = true }
                 }
                 if (err != null) {
                     item {
@@ -249,14 +250,16 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
 
 /** 查排名入口：抽奖四件套搬去首页后，客服页只留这一个工具卡。 */
 @Composable
-private fun RankCard(backdrop: Backdrop, onClick: () -> Unit) {
-    LiquidGlassCard(
-        backdrop = backdrop,
+private fun RankCard(hazeState: HazeState, onClick: () -> Unit) {
+    HazeGlassBox(
+        state = hazeState,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp),
-        radius = 18.dp,
-        onClick = onClick,
+            .padding(top = 10.dp)
+            .glassEnter(rememberGlassEnter(0))
+            .glassClickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = 0.12f),
     ) {
         Row(
             Modifier
@@ -314,14 +317,15 @@ private fun PageHead(title: String, sub: String) {
 }
 
 @Composable
-private fun LoginHintCard(backdrop: Backdrop, onNeedLogin: () -> Unit) {
-    LiquidGlassCard(
-        backdrop = backdrop,
+private fun LoginHintCard(hazeState: HazeState, onNeedLogin: () -> Unit) {
+    HazeGlassBox(
+        state = hazeState,
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth(),
-        radius = 18.dp,
-        onClick = onNeedLogin,
+            .fillMaxWidth()
+            .glassClickable { onNeedLogin() },
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = 0.12f),
     ) {
         // 保留原来的粉蓝提示色，但压在玻璃里
         Box(
@@ -359,18 +363,17 @@ private fun LoginHintCard(backdrop: Backdrop, onNeedLogin: () -> Unit) {
 }
 
 @Composable
-private fun AgentRow(a: ServiceAgent, index: Int, backdrop: Backdrop, onClick: () -> Unit) {
+private fun AgentRow(a: ServiceAgent, index: Int, hazeState: HazeState, onClick: () -> Unit) {
     val unread = a.unread > 0
-    LiquidGlassCard(
-        backdrop = backdrop,
-        index = index,
+    HazeGlassBox(
+        state = hazeState,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        radius = 18.dp,
-        surfaceAlphaOverride = if (unread) 0.16f else null,
-        blur = false,
-        onClick = onClick,
+            .padding(vertical = 5.dp)
+            .glassEnter(rememberGlassEnter(index))
+            .glassClickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = if (unread) 0.16f else 0.12f),
     ) {
         if (unread) Box(Modifier.matchParentSize().background(Color(0x14FF3B5C)))
         Row(
@@ -417,18 +420,17 @@ private fun AgentRow(a: ServiceAgent, index: Int, backdrop: Backdrop, onClick: (
 }
 
 @Composable
-private fun ThreadRow(t: ServiceThread, index: Int, backdrop: Backdrop, onClick: () -> Unit) {
+private fun ThreadRow(t: ServiceThread, index: Int, hazeState: HazeState, onClick: () -> Unit) {
     val unread = t.unread > 0
-    LiquidGlassCard(
-        backdrop = backdrop,
-        index = index,
+    HazeGlassBox(
+        state = hazeState,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        radius = 18.dp,
-        surfaceAlphaOverride = if (unread) 0.16f else null,
-        blur = false,
-        onClick = onClick,
+            .padding(vertical = 5.dp)
+            .glassEnter(rememberGlassEnter(index))
+            .glassClickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        tint = Color.White.copy(alpha = if (unread) 0.16f else 0.12f),
     ) {
         if (unread) Box(Modifier.matchParentSize().background(Color(0x14FF3B5C)))
         Row(

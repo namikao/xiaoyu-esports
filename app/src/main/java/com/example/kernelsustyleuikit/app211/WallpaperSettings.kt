@@ -19,12 +19,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.kernelsustyleuikit.ui.component.material.SegmentedListItem
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 
 /** 反水「个性化 · 设置图片壁纸」：半透明液态玻璃分组 */
 @Composable
-fun WallpaperPersonalizationSection(backdrop: Backdrop) {
+fun WallpaperPersonalizationSection(backdrop: Backdrop, hazeState: HazeState? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val custom = WallpaperStore.path
@@ -49,6 +50,7 @@ fun WallpaperPersonalizationSection(backdrop: Backdrop) {
 
     GlassSettingsGroup(
         backdrop = backdrop,
+        hazeState = hazeState,
         title = "个性化",
         subtitle = "设置图片壁纸",
         content = buildList {
