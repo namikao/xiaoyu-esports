@@ -33,7 +33,7 @@ func main() {
 	defer st.DB.Close()
 
 	s := api.New(st)
-	for _, dir := range []string{s.SoDir, s.ApkDir} {
+	for _, dir := range []string{s.SoDir, s.ApkDir, s.InjectDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			log.Fatalf("创建目录 %s 失败: %v", dir, err)
 		}

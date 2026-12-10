@@ -1,7 +1,6 @@
 package console
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"strings"
@@ -19,21 +18,18 @@ var proxyRespHeaders = map[string]bool{
 }
 
 // proxyAdmin 把其余 /api/admin/* 原样转给 8080，并带上 X-Service-Key。
+// 请求体边读边转（不整份读进内存），80MB 的注入 SO 才能过；长度限制交给 8080。
 func (s *Server) proxyAdmin(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "读取请求体失败")
-		return
-	}
 	target := s.cfg.Upstream + "/api/admin/" + r.PathValue("path")
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "构造请求失败")
 		return
 	}
+	req.ContentLength = r.ContentLength
 	for _, h := range proxyReqHeaders {
 		for _, v := range r.Header.Values(h) {
 			req.Header.Add(h, v)

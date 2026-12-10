@@ -29,6 +29,31 @@ export function uploadFile(path, file) {
   return api(path, { method: 'POST', body: fd })
 }
 
+// 带进度的上传（fetch 拿不到上传进度，只能用 XHR）。onProgress 收到 0~1。
+export function uploadWithProgress(path, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', path)
+    xhr.withCredentials = true
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total)
+    }
+    xhr.onload = () => {
+      let j = null
+      try {
+        j = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {
+        j = { raw: xhr.responseText }
+      }
+      if (xhr.status === 401) auth.logged = false
+      if (xhr.status >= 200 && xhr.status < 300) resolve(j)
+      else reject(new Error((j && (j.detail || j.message)) || 'HTTP ' + xhr.status))
+    }
+    xhr.onerror = () => reject(new Error('网络错误'))
+    xhr.send(fd)
+  })
+}
+
 export async function checkLogin() {
   try {
     await api('/api/admin/me')
