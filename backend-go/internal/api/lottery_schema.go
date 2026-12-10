@@ -122,4 +122,6 @@ var lotteryDefaultConfig = [][2]string{
 	{"lottery_scratch_free_daily", "1"},
 	{"lottery_box_cost", "1"},
 	{"lottery_box_size", "12"},
+	// 1 张抽奖券抵多少积分：收费盘 / 刮刮乐 / 盲盒可以让用户选用券还是用积分。
+	{"lottery_points_per_ticket", "1000"},
 }

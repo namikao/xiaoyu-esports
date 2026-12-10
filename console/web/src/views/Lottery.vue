@@ -4,7 +4,7 @@
       <div>
         <h2 class="xy-title">抽奖配置</h2>
         <p class="xy-sub">
-          免费盘扣积分，收费盘扣抽奖券；扇区大小按权重计算，点扇区或列表行直接编辑奖品。
+          免费盘扣积分，收费盘 / 刮刮乐 / 盲盒可选用券或用积分；扇区大小按权重计算，点扇区或列表行直接编辑奖品。
           卡密类奖品只选卡密池，卡密内容统一在「卡密管理」导入。
         </p>
       </div>
@@ -15,12 +15,27 @@
       </a-space>
     </div>
 
+    <div class="xy-card pay-card">
+      <div class="section-head" style="margin-bottom: 8px">
+        <div>
+          <div class="card-title">支付换算</div>
+          <div class="xy-sub">收费盘 / 刮刮乐 / 盲盒用户可选用券或用积分，这里定 1 张券抵多少积分，保存即生效。</div>
+        </div>
+      </div>
+      <a-space wrap>
+        <span>1 张抽奖券 =</span>
+        <a-input-number v-model="pointsPerTicket" :min="1" :max="1000000" style="width: 160px" />
+        <span>积分</span>
+        <a-button type="primary" :loading="savingRate" @click="saveRate">保存</a-button>
+      </a-space>
+    </div>
+
     <div class="xy-card mode-card">
       <a-tabs v-model:active-key="mode" type="rounded" @change="load">
         <a-tab-pane key="free" title="免费盘 · 积分" />
-        <a-tab-pane key="paid" title="收费盘 · 抽奖券" />
-        <a-tab-pane key="scratch" title="刮刮乐 · 抽奖券" />
-        <a-tab-pane key="box" title="潮玩盲盒 · 抽奖券" />
+        <a-tab-pane key="paid" title="收费盘 · 券/积分" />
+        <a-tab-pane key="scratch" title="刮刮乐 · 券/积分" />
+        <a-tab-pane key="box" title="潮玩盲盒 · 券/积分" />
       </a-tabs>
     </div>
 
@@ -264,6 +279,10 @@ const granting = ref(false)
 
 const pools = ref([])
 
+// 1 张券抵多少积分（app_config.lottery_points_per_ticket）
+const pointsPerTicket = ref(1000)
+const savingRate = ref(false)
+
 const modeLabels = { free: '免费盘', paid: '收费盘', scratch: '刮刮乐', box: '潮玩盲盒' }
 const modeLabel = computed(() => modeLabels[mode.value] || '转盘')
 const poolLabel = computed(() => modeLabels[mode.value] || '奖池')
@@ -342,6 +361,34 @@ async function loadPools() {
     pools.value = r.items || []
   } catch (e) {
     Message.error(e.message)
+  }
+}
+
+async function loadRate() {
+  try {
+    const kv = await api('/api/admin/config')
+    const n = Number(kv.lottery_points_per_ticket)
+    pointsPerTicket.value = Number.isFinite(n) && n > 0 ? n : 1000
+  } catch (e) {
+    Message.error(e.message)
+  }
+}
+
+async function saveRate() {
+  const n = Math.floor(Number(pointsPerTicket.value) || 0)
+  if (n < 1) return Message.warning('至少 1 积分')
+  savingRate.value = true
+  try {
+    await api('/api/admin/config', {
+      method: 'PUT',
+      body: JSON.stringify({ items: { lottery_points_per_ticket: String(n) } }),
+    })
+    pointsPerTicket.value = n
+    Message.success('已保存')
+  } catch (e) {
+    Message.error(e.message)
+  } finally {
+    savingRate.value = false
   }
 }
 
@@ -463,6 +510,7 @@ async function grant() {
 onMounted(() => {
   mq.addEventListener('change', onMq)
   load()
+  loadRate()
 })
 onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>
