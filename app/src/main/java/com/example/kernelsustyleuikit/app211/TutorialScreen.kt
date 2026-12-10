@@ -73,7 +73,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -184,19 +183,8 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
         }
     }
 
-    // 每个视频一块 movableContent：内联 ↔ 全屏移动时播放器不重建、不断播
-    val videoContents = remember(videos) {
-        videos.mapIndexed { i, v ->
-            movableContentOf { mod: Modifier ->
-                TutorialVideo(
-                    item = v,
-                    modifier = mod,
-                    fullscreen = ui.fullscreen == i,
-                    onToggleFullscreen = { ui.fullscreen = if (ui.fullscreen == i) -1 else i },
-                )
-            }
-        }
-    }
+    // 每个视频一份播放会话：内联 ↔ 全屏换 View 时按进度接着放
+    val sessions = remember(videos) { videos.associate { it.url to VideoSession() } }
 
     Box(Modifier.fillMaxSize().background(TutorialBg)) {
         Box(Modifier.fillMaxSize().hazeSource(haze)) { GlassBackdrop() }
@@ -240,10 +228,16 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
                         Spacer(Modifier.height(4.dp))
                         SectionTitle("视频教程", "内置播放器 · 可全屏")
                     }
-                    itemsIndexed(videos, span = { _, _ -> GridItemSpan(maxLineSpan) }) { i, _ ->
+                    itemsIndexed(videos, span = { _, _ -> GridItemSpan(maxLineSpan) }) { i, item ->
                         Box(Modifier.fillMaxWidth()) {
                             if (ui.fullscreen != i) {
-                                videoContents[i](Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                TutorialVideo(
+                                    item = item,
+                                    session = sessions.getValue(item.url),
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                                    fullscreen = false,
+                                    onToggleFullscreen = { ui.fullscreen = i },
+                                )
                             } else {
                                 // 全屏时留同尺寸占位，退出后列表不跳
                                 Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
@@ -274,10 +268,17 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
             }
         }
 
-        // 视频全屏：同一个播放器移过来，进度和声音都不断
+        // 视频全屏：按会话里的进度接着放（播放器换了个 View，进度和播放状态不断）
         if (ui.fullscreen in videos.indices) {
+            val item = videos[ui.fullscreen]
             Box(Modifier.fillMaxSize().background(Color.Black).zIndex(2f)) {
-                videoContents[ui.fullscreen](Modifier.fillMaxSize())
+                TutorialVideo(
+                    item = item,
+                    session = sessions.getValue(item.url),
+                    modifier = Modifier.fillMaxSize(),
+                    fullscreen = true,
+                    onToggleFullscreen = { ui.fullscreen = -1 },
+                )
             }
         }
     }
@@ -599,15 +600,20 @@ private object TutorialVideoBus {
     var active by mutableStateOf<String?>(null)
 }
 
+/** 一个视频的播放会话：内联和全屏各是一个 View，靠它交接进度和播放状态。 */
+private class VideoSession {
+    var position by mutableIntStateOf(0)
+    var playing by mutableStateOf(false)
+}
+
 @Composable
 private fun TutorialVideo(
     item: TutorialItem,
+    session: VideoSession,
     modifier: Modifier,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
 ) {
-    var playing by remember { mutableStateOf(false) }
-    var position by remember { mutableIntStateOf(0) }
     var duration by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<VideoView?>(null) }
@@ -616,16 +622,16 @@ private fun TutorialVideo(
 
     // 另一个视频开始播了就把这个停下
     LaunchedEffect(TutorialVideoBus.active) {
-        if (TutorialVideoBus.active != item.url && playing) {
+        if (TutorialVideoBus.active != item.url && session.playing) {
             runCatching { player?.pause() }
-            playing = false
+            session.playing = false
         }
     }
 
-    LaunchedEffect(player, playing) {
-        while (playing) {
+    LaunchedEffect(player, session.playing) {
+        while (session.playing) {
             player?.let {
-                position = it.currentPosition
+                session.position = it.currentPosition
                 if (it.duration > 0) duration = it.duration
             }
             delay(250)
@@ -634,18 +640,20 @@ private fun TutorialVideo(
 
     fun toggle() {
         val v = player ?: return
-        if (v.isPlaying) {
+        if (session.playing) {
             v.pause()
-            playing = false
+            session.playing = false
         } else {
             TutorialVideoBus.active = item.url
             v.start()
-            playing = true
+            session.playing = true
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            // 换 View（进出全屏）或离开页面：把进度交回会话
+            runCatching { player?.let { session.position = it.currentPosition } }
             runCatching { player?.stopPlayback() }
             if (TutorialVideoBus.active == item.url) TutorialVideoBus.active = null
         }
@@ -661,14 +669,17 @@ private fun TutorialVideo(
                     setOnPreparedListener { mp ->
                         duration = mp.duration
                         mp.isLooping = false
+                        // 从会话接着放（全屏/内联切换时）
+                        if (session.position > 0) seekTo(session.position)
+                        if (session.playing) start()
                     }
                     setOnCompletionListener {
-                        playing = false
-                        position = duration
+                        session.playing = false
+                        session.position = duration
                     }
                     setOnErrorListener { _, _, _ ->
                         error = "视频打不开，检查网络后重试"
-                        playing = false
+                        session.playing = false
                         true
                     }
                     player = this
@@ -692,14 +703,14 @@ private fun TutorialVideo(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playing) "暂停" else "播放",
+                        if (session.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (session.playing) "暂停" else "播放",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 Slider(
-                    value = if (dragging) dragPos else position.toFloat(),
+                    value = if (dragging) dragPos else session.position.toFloat(),
                     valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
                     onValueChange = {
                         dragging = true
@@ -708,13 +719,13 @@ private fun TutorialVideo(
                     onValueChangeFinished = {
                         val to = dragPos.toInt()
                         player?.seekTo(to)
-                        position = to
+                        session.position = to
                         dragging = false
                     },
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
                 Text(
-                    "${fmtTime(if (dragging) dragPos.toInt() else position)} / ${fmtTime(duration)}",
+                    "${fmtTime(if (dragging) dragPos.toInt() else session.position)} / ${fmtTime(duration)}",
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 10.5.sp,
                 )
@@ -733,7 +744,7 @@ private fun TutorialVideo(
         }
 
         // 大播放按钮：暂停时浮在中间
-        if (!playing && error == null) {
+        if (!session.playing && error == null) {
             Box(
                 Modifier
                     .align(Alignment.Center)
