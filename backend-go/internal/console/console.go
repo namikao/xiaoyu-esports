@@ -168,6 +168,8 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("POST /api/admin/media", s.admin(s.uploadMedia))
 	m.HandleFunc("DELETE /api/admin/media/{id}", s.admin(s.deleteMedia))
 	m.HandleFunc("POST /api/admin/apk", s.admin(s.uploadAPK))
+	m.HandleFunc("POST /api/admin/game/upload", s.admin(s.uploadGameAPK))
+	m.HandleFunc("DELETE /api/admin/game/versions/{key}", s.admin(s.deleteGameVersion))
 
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 		m.HandleFunc(method+" /api/admin/{path...}", s.admin(s.proxyAdmin))

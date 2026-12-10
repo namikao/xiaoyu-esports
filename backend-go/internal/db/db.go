@@ -114,6 +114,9 @@ CREATE TABLE IF NOT EXISTS game_versions (
     key TEXT NOT NULL,
     name TEXT NOT NULL DEFAULT '',
     size INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'lanzou',
+    stored_name TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
     fetched_at TEXT NOT NULL,
     PRIMARY KEY (app, key)
 );
@@ -173,6 +176,10 @@ func Open(path string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
+	if err := s.ensureGameColumns(); err != nil {
+		d.Close()
+		return nil, err
+	}
 	if err := s.seed(); err != nil {
 		d.Close()
 		return nil, err
@@ -226,6 +233,42 @@ func (s *Store) ensureUserColumns() error {
 		_, err := s.DB.Exec("ALTER TABLE users ADD COLUMN " + c[0] + " " + c[1])
 		if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
+		}
+	}
+	return nil
+}
+
+// ensureGameColumns 给老库补 source / stored_name / url（新库建表时已含）。
+func (s *Store) ensureGameColumns() error {
+	rows, err := s.DB.Query(`PRAGMA table_info(game_versions)`)
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range [][2]string{
+		{"source", "TEXT NOT NULL DEFAULT 'lanzou'"},
+		{"stored_name", "TEXT NOT NULL DEFAULT ''"},
+		{"url", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if !cols[c[0]] {
+			if _, err := s.DB.Exec("ALTER TABLE game_versions ADD COLUMN " + c[0] + " " + c[1]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

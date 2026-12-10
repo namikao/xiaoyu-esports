@@ -30,7 +30,7 @@ type Server struct {
 	SoDir      string
 	ApkDir     string
 	InjectDir  string
-	Lanzou     *lanzou.Client
+	Lanzou     map[string]*lanzou.Client // app → 蓝奏分享（bob / poxiao）
 
 	SmtpUser string
 	SmtpPass string
