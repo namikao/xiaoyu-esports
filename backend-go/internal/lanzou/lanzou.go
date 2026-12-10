@@ -27,6 +27,9 @@ import (
 // DefaultShare 球球大作战全版本分享目录。
 const DefaultShare = "https://aevum.lanzoub.com/b00oeee4pc"
 
+// DefaultPoxiao 破晓直装分享目录（另一个站点域名，页面结构与球球一致）。
+const DefaultPoxiao = "https://wwaqj.lanzouw.com/b0fqmxtpg"
+
 const ua = "Mozilla/5.0 (Linux; Android 13; PHK110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
 // File 是分享目录里的一个文件。
@@ -44,12 +47,13 @@ type Client struct {
 	Pass  string // LANZOU_PASS，同上
 }
 
-func NewFromEnv() *Client {
-	return &Client{
-		Share: envOr("LANZOU_SHARE", DefaultShare),
-		User:  os.Getenv("LANZOU_USER"),
-		Pass:  os.Getenv("LANZOU_PASS"),
-		HTTP:  &http.Client{Timeout: 25 * time.Second},
+// NewFromEnv 按 app 返回蓝奏客户端：bob（球球大作战）/ poxiao（破晓直装）。
+// LANZOU_SHARE 是旧变量，仍作为 bob 的次选，兼容线上已有配置。
+func NewFromEnv() map[string]*Client {
+	bob := envOr("LANZOU_SHARE_BOB", envOr("LANZOU_SHARE", DefaultShare))
+	return map[string]*Client{
+		"bob":    {Share: bob, User: os.Getenv("LANZOU_USER"), Pass: os.Getenv("LANZOU_PASS")},
+		"poxiao": {Share: envOr("LANZOU_SHARE_POXIAO", DefaultPoxiao), User: os.Getenv("LANZOU_USER"), Pass: os.Getenv("LANZOU_PASS")},
 	}
 }
 
