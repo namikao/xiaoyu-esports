@@ -88,15 +88,23 @@ object Injector {
             return "安装包缺少注入器（assets/injector/…）：正式包由 CI 生成"
         }
         val name = safeName(so.name)
+        // 上一次的注入器可能还在执行，覆盖写会 ETXTBSY。rm 是 unlink，正在跑的 ELF 也能删掉
+        // （inode 保留，旧进程照跑但不再占住路径）；pkill 只是顺手收掉残留的 watch 注入器，
+        // 锚定绝对路径是为了不匹配到本条 su 命令行自己（否则 pkill 会杀掉自己的 shell）。
+        val cleanup = "pkill -f '^$WORK_DIR/andkittyinjecto[r]' 2>/dev/null; sleep 0.3; rm -f '$BIN'"
         val r = exec(
             "mkdir -p '$WORK_DIR'" +
+                " && $cleanup" +
                 " && cp '${local.absolutePath}' '$BIN' && chmod 755 '$BIN'" +
                 " && cp '${so.absolutePath}' '$WORK_DIR/$name' && chmod 644 '$WORK_DIR/$name'" +
                 " && echo XY_OK",
             15_000,
         )
         if (r.timedOut) return "推送注入器超时：Root 没响应（su 是否被拒绝？）"
-        if (!r.out.contains("XY_OK")) return "推送失败：${firstLine(r.out) ?: "su 退出码 ${r.code}"}"
+        if (!r.out.contains("XY_OK")) {
+            if (r.out.contains("Text file busy", true)) return "注入器正在运行，请重试"
+            return "推送失败：${firstLine(r.out) ?: "su 退出码 ${r.code}"}"
+        }
         return null
     }
 
