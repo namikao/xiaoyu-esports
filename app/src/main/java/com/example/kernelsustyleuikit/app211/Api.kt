@@ -477,7 +477,7 @@ object Api {
         dest
     }
 
-    /** 蓝奏云缓存的球球版本列表。 */
+    /** 蓝奏云缓存的版本列表：app=bob 球球大作战，app=poxiao 破晓直装。 */
     suspend fun gameVersions(app: String = "bob"): GameVersions {
         val text = exec(get("/api/v1/game/versions?app=$app", null))
         val o = JSONObject(text)
@@ -488,21 +488,23 @@ object Api {
                 key = v.optString("key"),
                 name = v.optString("name"),
                 size = v.optLong("size"),
+                source = v.optString("source"),
             ).takeIf { it.key.isNotBlank() }
         }
         return GameVersions(items, o.optString("updated_at"), o.optBoolean("stale"))
     }
 
-    /** 下载某个球球版本 APK（后端 302 到蓝奏直链，OkHttp 自动跟）。 */
+    /** 下载某个版本 APK（后端 302 到蓝奏直链，OkHttp 自动跟）。 */
     suspend fun downloadGameApk(
         key: String,
         dest: java.io.File,
+        app: String = "bob",
         onProgress: (Float) -> Unit = {},
     ): java.io.File = withContext(Dispatchers.IO) {
         dest.parentFile?.mkdirs()
         downloadFile(
             dest,
-            "$BASE/api/v1/game/apk?key=" + java.net.URLEncoder.encode(key, "UTF-8"),
+            "$BASE/api/v1/game/apk?key=" + java.net.URLEncoder.encode(key, "UTF-8") + "&app=$app",
             onProgress,
         )
         dest
@@ -607,8 +609,13 @@ data class InjectLib(
     val url: String,
 )
 
-/** 蓝奏云里的一个球球安装包。 */
-data class GameVersion(val key: String, val name: String, val size: Long)
+/** 蓝奏云里的一个安装包（球球大作战或破晓直装）。 */
+data class GameVersion(
+    val key: String,
+    val name: String,
+    val size: Long,
+    val source: String = "",
+)
 
 data class GameVersions(
     val items: List<GameVersion>,

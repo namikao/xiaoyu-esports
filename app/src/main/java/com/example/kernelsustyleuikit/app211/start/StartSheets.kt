@@ -169,6 +169,19 @@ internal fun VersionsSheet(backdrop: Backdrop, vm: StartViewModel, onDismiss: ()
             )
         }
         Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassChip(
+                text = "球球大作战",
+                selected = vm.versionApp == "bob",
+                onClick = { vm.switchVersionApp("bob") },
+            )
+            GlassChip(
+                text = "破晓直装",
+                selected = vm.versionApp == "poxiao",
+                onClick = { vm.switchVersionApp("poxiao") },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
 
         when {
             vm.versionsLoading && vm.versions.isEmpty() -> Row(
@@ -188,7 +201,8 @@ internal fun VersionsSheet(backdrop: Backdrop, vm: StartViewModel, onDismiss: ()
             }
 
             vm.versions.isEmpty() -> Text(
-                "还没有版本缓存：控制台「版本更新」点一次刷新蓝奏云",
+                if (vm.versionApp == "poxiao") "还没有破晓直装缓存：控制台「版本更新」刷新一次蓝奏云"
+                else "还没有版本缓存：控制台「版本更新」点一次刷新蓝奏云",
                 color = Color.White.copy(alpha = 0.5f),
                 fontSize = 12.sp,
                 modifier = Modifier.padding(vertical = 18.dp),
@@ -203,6 +217,7 @@ internal fun VersionsSheet(backdrop: Backdrop, vm: StartViewModel, onDismiss: ()
                         version = v,
                         downloading = vm.installingKey == v.key,
                         pct = if (vm.installingKey == v.key) vm.pct else null,
+                        badge = if (vm.versionApp == "poxiao") "破晓" else null,
                         onClick = { vm.installVersion(v) },
                     )
                 }
@@ -220,7 +235,13 @@ internal fun VersionsSheet(backdrop: Backdrop, vm: StartViewModel, onDismiss: ()
 }
 
 @Composable
-private fun VersionRow(version: GameVersion, downloading: Boolean, pct: Float?, onClick: () -> Unit) {
+private fun VersionRow(
+    version: GameVersion,
+    downloading: Boolean,
+    pct: Float?,
+    badge: String? = null,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
@@ -233,14 +254,30 @@ private fun VersionRow(version: GameVersion, downloading: Boolean, pct: Float?, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                version.name,
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    version.name,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (badge != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        badge,
+                        color = AnnounceAccent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AnnounceAccent.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 sizeText(version.size) + if (downloading && pct != null) " · 下载 ${(pct * 100).toInt()}%" else "",
