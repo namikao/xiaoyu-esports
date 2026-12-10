@@ -80,6 +80,11 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var installingKey by mutableStateOf<String?>(null)
         private set
+    /** 版本抽屉当前分组：bob=球球大作战，poxiao=破晓直装。 */
+    var versionApp by mutableStateOf("bob")
+        private set
+    private val versionsByApp = mutableMapOf<String, List<GameVersion>>()
+    private val loadingApps = mutableSetOf<String>()
 
     init {
         viewModelScope.launch { pctFlow.collect { pct = it } }
@@ -246,19 +251,34 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadVersions() {
-        if (versionsLoading) return
+    fun loadVersions(app: String = versionApp) {
+        if (!loadingApps.add(app)) return
+        versionsLoading = versionApp in loadingApps
         viewModelScope.launch {
-            versionsLoading = true
-            versionsError = null
-            runCatching { Api.gameVersions("bob") }
+            if (app == versionApp) versionsError = null
+            runCatching { Api.gameVersions(app) }
                 .onSuccess {
-                    versions = it.items
-                    versionsStale = it.stale
+                    versionsByApp[app] = it.items
+                    if (app == versionApp) {
+                        versions = it.items
+                        versionsStale = it.stale
+                    }
                 }
-                .onFailure { versionsError = it.message ?: "版本列表加载失败" }
-            versionsLoading = false
+                .onFailure { if (app == versionApp) versionsError = it.message ?: "版本列表加载失败" }
+            loadingApps.remove(app)
+            versionsLoading = versionApp in loadingApps
         }
+    }
+
+    /** 切分组：本地有缓存直接显示，没有就懒加载。 */
+    fun switchVersionApp(app: String) {
+        if (app == versionApp) return
+        versionApp = app
+        versions = versionsByApp[app] ?: emptyList()
+        versionsStale = false
+        versionsError = null
+        versionsLoading = app in loadingApps
+        if (versionsByApp[app] == null) loadVersions(app)
     }
 
     fun installVersion(v: GameVersion) {
@@ -272,7 +292,7 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
                 val name = Injector.safeName(v.name).let { if (it.endsWith(".apk", true)) it else "$it.apk" }
                 val dest = File(GameInstaller.dir(ctx), name)
                 dest.delete()
-                Api.downloadGameApk(v.key, dest) { updatePct(it) }
+                Api.downloadGameApk(v.key, dest, versionApp) { updatePct(it) }
                 updatePct(null)
                 val err = GameInstaller.install(ctx, dest)
                 message = err ?: "已打开系统安装器：确认安装「${v.name}」"

@@ -755,14 +755,14 @@ private fun buttonLabel(vm: StartViewModel, rooted: Boolean): String = when {
 /* ---------------- 小组件 ---------------- */
 
 @Composable
-internal fun GlassChip(text: String, busy: Boolean = false, onClick: () -> Unit) {
+internal fun GlassChip(text: String, busy: Boolean = false, selected: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
         Modifier
             .height(28.dp)
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+            .background(Color.White.copy(alpha = if (selected) 0.20f else 0.10f))
+            .border(1.dp, Color.White.copy(alpha = if (selected) 0.42f else 0.18f), shape)
             .glassClickable(onClick = onClick)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
@@ -770,7 +770,12 @@ internal fun GlassChip(text: String, busy: Boolean = false, onClick: () -> Unit)
         if (busy) {
             CircularProgressIndicator(color = Color.White, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
         } else {
-            Text(text, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text,
+                color = Color.White.copy(alpha = if (selected) 0.95f else 0.85f),
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            )
         }
     }
 }
