@@ -17,10 +17,15 @@ val androidSourceCompatibility = rootProject.extra["androidSourceCompatibility"]
 val androidTargetCompatibility = rootProject.extra["androidTargetCompatibility"] as JavaVersion
 val managerVersionCode = rootProject.extra["managerVersionCode"] as Int
 val managerVersionName = rootProject.extra["managerVersionName"] as String
-// 线上默认；CI 手动发版可用 -PxyApiBase 临时指向测试后端（不写进源码）
+// 线上地址以密文进 BuildConfig，运行时 Crypt.s() 解（dex 里不能有明文 IP）。
+// 明文 http://189.105.81.196:8080 —— 换地址时跑
+//   python3 app/src/main/cpp/crypt/gen.py enc "<新地址>"
+val apiBaseCipher = "FWguk6sAl1U1TuwPqmTGLnqB5AG0VD/7RSw="
+// CI 手动发版可用 -PxyApiBase 临时指向测试后端：raw: 前缀 = 不加密，仅测试包用
 val apiBase = (findProperty("xyApiBase") as String?)
     ?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "http://189.105.81.196:8080"
+    ?.let { "raw:$it" }
+    ?: apiBaseCipher
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -40,6 +45,14 @@ android {
             vcsInfo.include = false
             if (isPrBuild) applicationIdSuffix = ".dev"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    // 字符串解密的 native 库（app/src/main/cpp/crypt）。注入器用的是 cpp/CMakeLists.txt，别混。
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/crypt/CMakeLists.txt")
         }
     }
 
