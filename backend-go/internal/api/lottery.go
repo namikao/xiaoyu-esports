@@ -267,6 +267,61 @@ func (s *Server) lotteryCfgInt(q lotteryQ, key string, def int) int {
 	return n
 }
 
+// lotteryPointsPerTicket 1 张券抵多少积分；配置非法（<=0 / 非数字）时回落 1000，
+// 避免出现负积分或除零。
+func (s *Server) lotteryPointsPerTicket(q lotteryQ) int64 {
+	n := int64(s.lotteryCfgInt(q, "lottery_points_per_ticket", 1000))
+	if n <= 0 {
+		return 1000
+	}
+	return n
+}
+
+// spendTicketsOrPoints 统一扣费：pay=points 按 points_per_ticket 折算积分，其它（ticket / 空）扣券。
+// 返回实际扣掉的积分和券；两个都没扣成时返回带「另一种支付方式还差多少」的提示。
+func (s *Server) spendTicketsOrPoints(tx *sql.Tx, userID int64, tickets int64, pay string) (pointsSpent, ticketsSpent int64, err error) {
+	rate := s.lotteryPointsPerTicket(tx)
+	var curPoints, curTickets int64
+	if err := tx.QueryRow(`SELECT points, tickets FROM users WHERE id = ?`, userID).
+		Scan(&curPoints, &curTickets); err != nil {
+		return 0, 0, err
+	}
+
+	if pay == "points" {
+		need := tickets * rate
+		res, err := tx.Exec(`UPDATE users SET points = points - ? WHERE id = ? AND points >= ?`, need, userID, need)
+		if err != nil {
+			return 0, 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			msg := fmt.Sprintf("积分不够，还差 %d 分（1 张券 = %d 积分）", need-curPoints, rate)
+			if curTickets >= tickets {
+				msg += "，可以改用抽奖券"
+			} else {
+				msg += fmt.Sprintf("，用券也还差 %d 张", tickets-curTickets)
+			}
+			return 0, 0, lotteryErrorf(http.StatusBadRequest, "%s", msg)
+		}
+		return need, 0, nil
+	}
+
+	res, err := tx.Exec(`UPDATE users SET tickets = tickets - ? WHERE id = ? AND tickets >= ?`, tickets, userID, tickets)
+	if err != nil {
+		return 0, 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		needPoints := tickets * rate
+		msg := fmt.Sprintf("抽奖券不够，还差 %d 张（可用积分抵）", tickets-curTickets)
+		if curPoints >= needPoints {
+			msg += fmt.Sprintf("，改用积分需要 %d 分", needPoints)
+		} else {
+			msg += fmt.Sprintf("，用积分也还差 %d 分", needPoints-curPoints)
+		}
+		return 0, 0, lotteryErrorf(http.StatusBadRequest, "%s", msg)
+	}
+	return 0, tickets, nil
+}
+
 func (s *Server) lotteryCount(q lotteryQ, query string, args ...any) int64 {
 	var n int64
 	if err := q.QueryRow(query, args...).Scan(&n); err != nil {
@@ -602,13 +657,14 @@ func (s *Server) lotteryInfo(w http.ResponseWriter, r *http.Request, u lotteryUs
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"points":         points,
-		"tickets":        tickets,
-		"can_checkin":    lastCheckin != today,
-		"checkin_reward": s.lotteryCfgInt(db, "lottery_checkin_points", 10),
-		"free":           free,
-		"paid":           paid,
+		"ok":                true,
+		"points":            points,
+		"tickets":           tickets,
+		"can_checkin":       lastCheckin != today,
+		"checkin_reward":    s.lotteryCfgInt(db, "lottery_checkin_points", 10),
+		"points_per_ticket": s.lotteryPointsPerTicket(db),
+		"free":              free,
+		"paid":              paid,
 		"scratch": map[string]any{
 			"cost":           s.lotteryCfgInt(db, "lottery_scratch_cost", 1),
 			"free_available": lastScratch != today && s.lotteryCfgInt(db, "lottery_scratch_free_daily", 1) > 0,
@@ -650,6 +706,7 @@ func (s *Server) lotteryCheckin(w http.ResponseWriter, r *http.Request, u lotter
 func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUser) {
 	var in struct {
 		Mode string `json:"mode"`
+		Pay  string `json:"pay"`
 	}
 	if err := lotteryDecode(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, "参数不合法")
@@ -671,18 +728,29 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 	var kind, code string
 	var value int64
 	var index, points, tickets int64
+	var pointsSpent, ticketsSpent int64
+	paidWith := "points"
 
 	err := s.lotteryTx(func(tx *sql.Tx) error {
-		var curPoints, curTickets int64
-		if err := tx.QueryRow(`SELECT points, tickets FROM users WHERE id = ?`, u.ID).
-			Scan(&curPoints, &curTickets); err != nil {
+		var curPoints int64
+		if err := tx.QueryRow(`SELECT points FROM users WHERE id = ?`, u.ID).
+			Scan(&curPoints); err != nil {
 			return err
 		}
 		if mode == "free" && curPoints < int64(cost) {
 			return lotteryErrorf(http.StatusBadRequest, "积分不够，还差 %d 积分", int64(cost)-curPoints)
 		}
-		if mode == "paid" && curTickets < int64(cost) {
-			return lotteryErrorf(http.StatusBadRequest, "抽奖券不够，先去抽免费转盘或找客服买")
+		if mode == "paid" {
+			// 收费盘：券 / 积分二选一，不传 pay 按扣券（老行为）。
+			paidWith = "ticket"
+			if in.Pay == "points" {
+				paidWith = "points"
+			}
+			var e error
+			pointsSpent, ticketsSpent, e = s.spendTicketsOrPoints(tx, u.ID, int64(cost), in.Pay)
+			if e != nil {
+				return e
+			}
 		}
 
 		prizes, err := lotteryPrizes(tx, mode, true)
@@ -713,18 +781,16 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			code = card.Code
 		}
 
-		// 原子扣费：并发抽奖不会扣穿。
-		var res sql.Result
+		// 原子扣费：free 扣积分（并发下不会扣穿）；paid 已在上面的统一扣费里扣过。
 		if mode == "free" {
-			res, err = tx.Exec(`UPDATE users SET points = points - ? WHERE id = ? AND points >= ?`, cost, u.ID, cost)
-		} else {
-			res, err = tx.Exec(`UPDATE users SET tickets = tickets - ? WHERE id = ? AND tickets >= ?`, cost, u.ID, cost)
-		}
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return lotteryErrorf(http.StatusBadRequest, "余额不足")
+			res, err := tx.Exec(`UPDATE users SET points = points - ? WHERE id = ? AND points >= ?`, cost, u.ID, cost)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return lotteryErrorf(http.StatusBadRequest, "余额不足")
+			}
+			pointsSpent = int64(cost)
 		}
 
 		switch kind {
@@ -767,15 +833,25 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
 			"project": lotteryCardProject(card),
 		},
-		"index":   index,
-		"points":  points,
-		"tickets": tickets,
+		"index":         index,
+		"points":        points,
+		"tickets":       tickets,
+		"paid_with":     paidWith,
+		"points_spent":  pointsSpent,
+		"tickets_spent": ticketsSpent,
 	})
 }
 
 // ---------------------------------------------------------------- 刮刮乐
 
 func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotteryUser) {
+	var in struct {
+		Pay string `json:"pay"`
+	}
+	if err := lotteryDecode(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, "参数不合法")
+		return
+	}
 	cost := s.lotteryCfgInt(s.Store.DB, "lottery_scratch_cost", 1)
 	t := lotteryNow()
 
@@ -784,7 +860,8 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 	var kind, code string
 	var value int64
 	var freeAvailable bool
-	var points, tickets int64
+	var points, tickets, pointsSpent, ticketsSpent int64
+	paidWith := "free"
 
 	err := s.lotteryTx(func(tx *sql.Tx) error {
 		prizes, err := lotteryPrizes(tx, "scratch", true)
@@ -807,14 +884,14 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 				return err
 			}
 		} else {
-			res, err := tx.Exec(
-				`UPDATE users SET tickets = tickets - ? WHERE id = ? AND tickets >= ?`, cost, u.ID, cost,
-			)
-			if err != nil {
-				return err
+			paidWith = "ticket"
+			if in.Pay == "points" {
+				paidWith = "points"
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return lotteryErrorf(http.StatusBadRequest, "今天免费次数用完了，抽奖券也不够")
+			var e error
+			pointsSpent, ticketsSpent, e = s.spendTicketsOrPoints(tx, u.ID, int64(cost), in.Pay)
+			if e != nil {
+				return e
 			}
 		}
 
@@ -872,10 +949,13 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
 			"project": lotteryCardProject(card),
 		},
-		"free":    freeAvailable,
-		"cost":    cost,
-		"points":  points,
-		"tickets": tickets,
+		"free":          freeAvailable,
+		"cost":          cost,
+		"points":        points,
+		"tickets":       tickets,
+		"paid_with":     paidWith,
+		"points_spent":  pointsSpent,
+		"tickets_spent": ticketsSpent,
 	})
 }
 
@@ -1034,17 +1114,19 @@ func (s *Server) lotteryBoxInfo(w http.ResponseWriter, r *http.Request, u lotter
 		"round": map[string]any{
 			"id": round.ID, "total": round.Total, "opened": opened, "hidden": round.Hidden != 0,
 		},
-		"slots":   slots,
-		"cost":    cost,
-		"points":  points,
-		"tickets": tickets,
-		"winners": winners,
+		"slots":             slots,
+		"cost":              cost,
+		"points":            points,
+		"tickets":           tickets,
+		"points_per_ticket": s.lotteryPointsPerTicket(s.Store.DB),
+		"winners":           winners,
 	})
 }
 
 func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotteryUser) {
 	var in struct {
-		No int64 `json:"no"`
+		No  int64  `json:"no"`
+		Pay string `json:"pay"`
 	}
 	if err := lotteryDecode(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, "参数不合法")
@@ -1061,7 +1143,11 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 	var card lotteryCard
 	var prizeName, kind, code string
 	var value int64
-	var left, points, tickets int64
+	var left, points, tickets, pointsSpent, ticketsSpent int64
+	paidWith := "ticket"
+	if in.Pay == "points" {
+		paidWith = "points"
+	}
 
 	err := s.lotteryTx(func(tx *sql.Tx) error {
 		var err error
@@ -1084,14 +1170,10 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 		if slotOpened != 0 {
 			return lotteryErrorf(http.StatusConflict, "这个盒子已经被拆了，换一个")
 		}
-		res, err := tx.Exec(
-			`UPDATE users SET tickets = tickets - ? WHERE id = ? AND tickets >= ?`, cost, u.ID, cost,
-		)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return lotteryErrorf(http.StatusBadRequest, "抽奖券不够，先去转盘或找客服")
+		var e error
+		pointsSpent, ticketsSpent, e = s.spendTicketsOrPoints(tx, u.ID, int64(cost), in.Pay)
+		if e != nil {
+			return e
 		}
 		if _, err := tx.Exec(
 			`UPDATE box_slots SET opened = 1, by_user = ?, opened_at = ? WHERE id = ?`, u.ID, t, slotID,
@@ -1154,10 +1236,13 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 			"card_name": lotteryLogCardName(card, lotteryPrize{Name: prizeName}, kind), "card_content": code,
 			"project": lotteryCardProject(card),
 		},
-		"hidden":  round.Hidden != 0,
-		"left":    left,
-		"points":  points,
-		"tickets": tickets,
+		"hidden":        round.Hidden != 0,
+		"left":          left,
+		"points":        points,
+		"tickets":       tickets,
+		"paid_with":     paidWith,
+		"points_spent":  pointsSpent,
+		"tickets_spent": ticketsSpent,
 	})
 }
 
