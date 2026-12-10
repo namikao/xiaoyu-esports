@@ -13,8 +13,6 @@ import com.example.kernelsustyleuikit.app211.RootChecker
 import com.example.kernelsustyleuikit.app211.RootStatus
 import com.example.kernelsustyleuikit.app211.SoStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -220,22 +218,9 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
             updatePct(null)
             try {
                 val so = if (local != null) File(local.path) else downloadLib(lib!!)
-                val running = withContext(Dispatchers.IO) { Injector.pidOf() }
-                if (running != null) {
-                    result = Injector.inject(ctx, so, watch = false) { postBusy(it) }
-                } else {
-                    busy = "启动${Injector.GAME_LABEL}"
-                    // watch 只认新的进程启动事件：注入器先监听，再拉起游戏
-                    val job = async(Dispatchers.IO) { Injector.inject(ctx, so, watch = true) { postBusy(it) } }
-                    delay(1500)
-                    val launched = GameBridge.launch(ctx)
-                    if (!launched) {
-                        job.cancel()
-                        result = Injector.Result(false, "启动失败", "无法拉起${Injector.GAME_LABEL}", "")
-                    } else {
-                        result = job.await()
-                    }
-                }
+                val running = withContext(Dispatchers.IO) { Injector.pidOf() } != null
+                // 没在跑就交给注入器自己 --launch 拉起：libly 必须赶在 Unity/JNI 初始化前注入
+                result = Injector.inject(ctx, so, launch = !running) { postBusy(it) }
                 refreshGame()
             } catch (e: Exception) {
                 result = Injector.Result(false, "注入失败", e.message ?: "未知错误", "")
