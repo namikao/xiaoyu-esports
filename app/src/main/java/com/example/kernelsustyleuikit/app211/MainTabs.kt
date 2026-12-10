@@ -511,6 +511,10 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         LotteryOverlayPop(TutorialState.open) {
             TutorialOverlay(onClose = { TutorialState.open = false })
         }
+        // 我的中奖记录：设置页入口
+        LotteryOverlayPop(MyPrizesState.open) {
+            MyPrizesOverlay(session = session, onClose = { MyPrizesState.open = false })
+        }
         AnnounceSheet(
             visible = announceOpen,
             announce = announce,
@@ -1246,15 +1250,32 @@ private fun SettingsTab(
             index = 0,
             onAction = onLogout,
         )
-        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 1)
+        SettingsGroup(hazeState, "福利", index = 1) {
+            SettingsRow(
+                icon = Icons.Rounded.Key,
+                title = "中奖记录",
+                subtitle = "抽中的卡密都在这里，可随时复制",
+                index = 0,
+                onClick = { MyPrizesState.open = true },
+                trailing = {
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.42f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 2)
         AppearanceGroup(
             hazeState = hazeState,
-            index = 2,
+            index = 3,
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        RootGroup(hazeState = hazeState, index = 3)
-        AboutGroup(hazeState = hazeState, index = 4, online = online, float = float)
+        RootGroup(hazeState = hazeState, index = 4)
+        AboutGroup(hazeState = hazeState, index = 5, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }

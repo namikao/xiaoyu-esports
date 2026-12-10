@@ -60,6 +60,7 @@ func TestLotteryCardMigration(t *testing.T) {
 		{"lottery_cards", "project"},
 		{"lottery_cards", "note"},
 		{"lottery_logs", "card_name"},
+		{"lottery_logs", "card_content"},
 	} {
 		var n int
 		if err := st.DB.QueryRow(

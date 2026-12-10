@@ -33,6 +33,7 @@ func (s *Server) registerLottery(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/box", s.lotteryUserHandler(s.lotteryBoxInfo))
 	m.HandleFunc("POST /api/v1/box/open", s.lotteryUserHandler(s.lotteryBoxOpen))
 	m.HandleFunc("POST /api/v1/lottery/redeem", s.lotteryUserHandler(s.lotteryRedeem))
+	m.HandleFunc("GET /api/v1/lottery/my-prizes", s.lotteryUserHandler(s.lotteryMyPrizes))
 
 	m.HandleFunc("GET /api/admin/lottery/prizes", s.requireAdmin(s.adminLotteryPrizes))
 	m.HandleFunc("GET /api/admin/lottery/pools", s.requireAdmin(s.adminLotteryPools))
@@ -88,6 +89,9 @@ func (s *Server) lotteryInit() {
 		"ALTER TABLE lottery_cards ADD COLUMN note TEXT NOT NULL DEFAULT ''")
 	s.lotteryEnsureColumn("lottery_logs", "card_name",
 		"ALTER TABLE lottery_logs ADD COLUMN card_name TEXT NOT NULL DEFAULT ''")
+	// 中奖记录要能回看卡密正文；老记录这列为空（当时没存）。
+	s.lotteryEnsureColumn("lottery_logs", "card_content",
+		"ALTER TABLE lottery_logs ADD COLUMN card_content TEXT NOT NULL DEFAULT ''")
 
 	// 空库补默认奖品；老库只有转盘池时再补刮刮乐 / 盲盒池。
 	if s.lotteryCount(s.Store.DB, `SELECT COUNT(*) FROM lottery_prizes`) == 0 {
@@ -675,6 +679,39 @@ func (s *Server) lotteryInfo(w http.ResponseWriter, r *http.Request, u lotteryUs
 	})
 }
 
+// ---------------------------------------------------------------- 中奖记录
+
+// lotteryMyPrizes 当前用户的中奖记录（不含「谢谢参与」），新的在前。
+func (s *Server) lotteryMyPrizes(w http.ResponseWriter, r *http.Request, u lotteryUser) {
+	rows, err := s.Store.DB.Query(
+		`SELECT id, prize_name, kind, card_name, card_content, created_at FROM lottery_logs`+
+			` WHERE user_id = ? AND kind != 'none' ORDER BY id DESC`, u.ID,
+	)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取中奖记录失败")
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0, 16)
+	for rows.Next() {
+		var id int64
+		var prizeName, kind, cardName, cardContent, createdAt string
+		if err := rows.Scan(&id, &prizeName, &kind, &cardName, &cardContent, &createdAt); err != nil {
+			fail(w, http.StatusInternalServerError, "读取中奖记录失败")
+			return
+		}
+		items = append(items, map[string]any{
+			"id": id, "prize_name": prizeName, "kind": kind,
+			"card_name": cardName, "card_content": cardContent, "created_at": createdAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		fail(w, http.StatusInternalServerError, "读取中奖记录失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
 // ---------------------------------------------------------------- 签到
 
 func (s *Server) lotteryCheckin(w http.ResponseWriter, r *http.Request, u lotteryUser) {
@@ -808,9 +845,9 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
-				` VALUES (?,?,?,?,?,?,?,?)`,
-			u.ID, mode, prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), t,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?,?)`,
+			u.ID, mode, prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
 		); err != nil {
 			return err
 		}
@@ -930,9 +967,9 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
-				` VALUES (?,?,?,?,?,?,?,?)`,
-			u.ID, "scratch", prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), t,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?,?)`,
+			u.ID, "scratch", prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
 		); err != nil {
 			return err
 		}
@@ -1214,10 +1251,10 @@ func (s *Server) lotteryBoxOpen(w http.ResponseWriter, r *http.Request, u lotter
 			return err
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, created_at)`+
-				` VALUES (?,?,?,?,?,?,?,?)`,
+			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
+				` VALUES (?,?,?,?,?,?,?,?,?)`,
 			u.ID, "box", prizeName, kind, value, cost,
-			lotteryLogCardName(card, lotteryPrize{Name: prizeName}, kind), t,
+			lotteryLogCardName(card, lotteryPrize{Name: prizeName}, kind), code, t,
 		); err != nil {
 			return err
 		}

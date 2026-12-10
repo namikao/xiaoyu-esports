@@ -432,6 +432,24 @@ object Api {
         )
     }
 
+    /** 我的中奖记录，服务端已按时间倒序。 */
+    suspend fun myPrizes(token: String): List<MyPrize> {
+        val o = JSONObject(exec(get("/api/v1/lottery/my-prizes", token)))
+        val arr = o.optJSONArray("items") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let {
+                MyPrize(
+                    id = it.optInt("id"),
+                    prizeName = it.optString("prize_name"),
+                    kind = it.optString("kind"),
+                    cardName = it.optString("card_name"),
+                    cardContent = it.optString("card_content"),
+                    createdAt = it.optString("created_at"),
+                )
+            }
+        }
+    }
+
     private fun parseWinners(arr: JSONArray?): List<Winner> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -803,6 +821,16 @@ data class LotteryScratch(
 )
 
 data class LotteryCheckin(val reward: Int, val points: Int)
+
+/** 一条中奖记录（/api/v1/lottery/my-prizes）。cardContent 只有卡密类奖品才有。 */
+data class MyPrize(
+    val id: Int,
+    val prizeName: String,
+    val kind: String,
+    val cardName: String,
+    val cardContent: String,
+    val createdAt: String,
+)
 
 data class LotteryRedeemResult(
     val kind: String,
