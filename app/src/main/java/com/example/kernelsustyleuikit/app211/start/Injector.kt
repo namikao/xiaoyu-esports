@@ -133,30 +133,49 @@ object Injector {
         val name = safeName(so.name)
         // 唯一 memfd 名：同设备上别的工具可能已经注入同名 SO，靠名字区分这次注入
         val tag = "xy" + System.currentTimeMillis() % 1_000_000L + "-" + name.take(28)
-        phase(if (launch) "正在启动游戏并注入（约 2 秒）" else "attach 到运行中的游戏")
-        val cmd = buildString {
-            append("'$BIN' ")
-            append(if (launch) "--package $GAME_PKG" else "--pid $target")
-            append(" --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag'")
-            if (launch) append(" --launch --delay 1000000 --timeout 15000")
-            else append(" --timeout 5000")
+        phase(if (launch) "正在启动游戏并注入（冷启动可能要 30–60 秒）" else "attach 到运行中的游戏")
+        val base = "'$BIN' " + (if (launch) "--package $GAME_PKG" else "--pid $target") +
+            " --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag'"
+        var cmd = base + if (launch) " --launch --delay 1000000 --timeout 60000" else " --timeout 5000"
+        var r = exec(cmd, if (launch) 70_000 else 25_000)
+        var log = "\$ su -c $cmd\n" + r.out
+        var pid = target
+        var fellBack = false
+
+        // 冷启动可能超过注入器的 60 秒等待：它退出时游戏往往已经起来了，
+        // 这时直接热注入，不让用户再手点一次。
+        if (launch && (r.timedOut || r.code != 0 || r.out.contains("Injection failed", ignoreCase = true))) {
+            val hot = pidOf()
+            if (hot != null) {
+                fellBack = true
+                pid = hot
+                val line = "启动注入超时，游戏已启动，改为热注入"
+                log += "\n$line\n"
+                phase(line)
+                cmd = "'$BIN' --pid $hot --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag' --timeout 15000"
+                r = exec(cmd, 25_000)
+                log += "\$ su -c $cmd\n" + r.out
+            }
         }
-        val r = exec(cmd, if (launch) 40_000 else 25_000)
+
         if (r.timedOut) {
             return@withContext fail(
                 "注入超时",
-                if (launch) "启动并注入 40 秒仍未返回" else "attach 25 秒没返回",
-                r.out,
+                when {
+                    fellBack -> "热注入 25 秒没返回"
+                    launch -> "启动并注入 70 秒仍未返回"
+                    else -> "attach 25 秒没返回"
+                },
+                log,
                 pidOf(),
             )
         }
 
         phase("核对 /proc/<pid>/maps")
         // --launch 是注入器自己拉起进程，游戏要几百毫秒才出现；等到了再查 maps
-        val pid = if (launch) waitForPid(12_000) else target
+        if (launch && pid == null) pid = waitForPid(12_000)
         val verified = pid != null && mapsHas(pid, tag)
 
-        val log = "\$ su -c $cmd\n" + r.out
         if (r.code == 0 && !r.out.contains("Injection failed", ignoreCase = true)) {
             Result(
                 ok = true,
