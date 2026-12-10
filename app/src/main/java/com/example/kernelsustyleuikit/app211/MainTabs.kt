@@ -1418,7 +1418,12 @@ private fun AnnounceSheet(
                         ),
                     ),
             )
-            Column(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    // 玻璃白面会把文字压淡，铺一层 20% 黑保证公告正文可读
+                    .background(Color.Black.copy(alpha = 0.20f)),
+            ) {
                 Row(
                     Modifier
                         .fillMaxWidth()
