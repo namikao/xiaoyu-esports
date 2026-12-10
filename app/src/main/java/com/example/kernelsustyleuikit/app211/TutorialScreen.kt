@@ -636,6 +636,9 @@ private fun TutorialVideo(
             player?.let {
                 if (prepared) {
                     position = it.currentPosition
+                    // 会话随时保留最新进度：换 View 时新播放器直接从这里续播，
+                    // 不依赖 onDispose 与 onPrepared 的先后
+                    session.position = it.currentPosition
                     if (it.duration > 0) duration = it.duration
                 }
             }
