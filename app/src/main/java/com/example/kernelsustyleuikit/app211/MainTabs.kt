@@ -145,6 +145,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.draw.blur
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBar
 import com.example.kernelsustyleuikit.ui.component.FloatingBottomBarItem
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -355,7 +356,12 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                         )
                         Tab.Start -> StartTab(backdrop = bgBackdrop)
                         Tab.Shop -> Unit
-                        Tab.Service -> ServiceTab(session = session, onNeedLogin = onLoginRequest, backdrop = bgBackdrop)
+                        Tab.Service -> ServiceTab(
+                            session = session,
+                            onNeedLogin = onLoginRequest,
+                            backdrop = bgBackdrop,
+                            hazeState = hazeState,
+                        )
                         Tab.Settings -> {
                             val s = session
                             val changeAnim: (String) -> Unit = { v ->
@@ -365,6 +371,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                             if (s == null) {
                                 GuestSettings(
                                     backdrop = bgBackdrop,
+                                    hazeState = hazeState,
                                     onLogin = onLoginRequest,
                                     tabAnim = tabAnim,
                                     onTabAnimChange = changeAnim,
@@ -372,6 +379,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                             } else {
                                 SettingsTab(
                                     backdrop = bgBackdrop,
+                                    hazeState = hazeState,
                                     session = s,
                                     onLogout = onLogout,
                                     tabAnim = tabAnim,
@@ -569,10 +577,10 @@ private fun SettingsHeader(subtitle: String) {
     }
 }
 
-/** 一个玻璃分组：标题 + Panel 玻璃卡，整组 50ms stagger 入场。 */
+/** 一个玻璃分组：标题 + 玻璃卡，整组 50ms stagger 入场。 */
 @Composable
 private fun SettingsGroup(
-    backdrop: Backdrop,
+    hazeState: HazeState,
     title: String,
     index: Int,
     modifier: Modifier = Modifier,
@@ -587,15 +595,14 @@ private fun SettingsGroup(
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(start = 8.dp, bottom = 7.dp),
         )
-        LiquidGlassColumn(
-            backdrop = backdrop,
+        HazeGlassBox(
+            state = hazeState,
             modifier = Modifier.fillMaxWidth(),
-            style = LiquidGlassStyle.Panel,
-            radius = 26.dp,
-            pad = 0.dp,
-            surfaceAlphaOverride = 0.12f,
-            content = content,
-        )
+            shape = RoundedCornerShape(26.dp),
+            tint = Color.White.copy(alpha = 0.12f),
+        ) {
+            Column(content = content)
+        }
     }
 }
 
@@ -674,7 +681,7 @@ private fun SettingsDivider() {
 /** 账号卡：玻璃头像圆 + 昵称/邮箱 + 描边玻璃按钮（退出登录 / 去登录）。 */
 @Composable
 private fun SettingsAccountCard(
-    backdrop: Backdrop,
+    hazeState: HazeState,
     nick: String,
     mail: String,
     initial: String?,
@@ -686,14 +693,13 @@ private fun SettingsAccountCard(
 ) {
     val enter = rememberLiquidEnter(index, step = 50L)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp).liquidEnter(enter, rise = 14.dp)) {
-        LiquidGlassColumn(
-            backdrop = backdrop,
+        HazeGlassBox(
+            state = hazeState,
             modifier = Modifier.fillMaxWidth(),
-            style = LiquidGlassStyle.Panel,
-            radius = 26.dp,
-            pad = 16.dp,
-            surfaceAlphaOverride = 0.12f,
+            shape = RoundedCornerShape(26.dp),
+            tint = Color.White.copy(alpha = 0.12f),
         ) {
+        Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -754,6 +760,7 @@ private fun SettingsAccountCard(
                 Spacer(Modifier.width(7.dp))
                 Text(actionLabel, color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
+        }
         }
     }
 }
@@ -885,12 +892,12 @@ private fun TabAnimOption(
 
 @Composable
 private fun AppearanceGroup(
-    backdrop: Backdrop,
+    hazeState: HazeState,
     index: Int,
     tabAnim: String,
     onTabAnimChange: (String) -> Unit,
 ) {
-    SettingsGroup(backdrop, "外观设置", index) {
+    SettingsGroup(hazeState, "外观设置", index) {
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
             Text("选项卡切换动画", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
@@ -918,8 +925,8 @@ private fun AppearanceGroup(
 
 /** 关于：状态 + 版本，行图标 1dp 轻浮动（整页只开一个无限动画，绘制阶段读值）。 */
 @Composable
-private fun AboutGroup(backdrop: Backdrop, index: Int, online: Boolean?, float: State<Float>) {
-    SettingsGroup(backdrop, "关于", index) {
+private fun AboutGroup(hazeState: HazeState, index: Int, online: Boolean?, float: State<Float>) {
+    SettingsGroup(hazeState, "关于", index) {
         SettingsRow(
             icon = if (online == true) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
             title = "服务器状态",
@@ -945,10 +952,10 @@ private fun AboutGroup(backdrop: Backdrop, index: Int, online: Boolean?, float: 
 
 /** 个性化分组（壁纸）沿用 WallpaperSettings.kt，外面补一层 stagger。 */
 @Composable
-private fun WallpaperGroup(backdrop: Backdrop, index: Int) {
+private fun WallpaperGroup(backdrop: Backdrop, hazeState: HazeState, index: Int) {
     val enter = rememberLiquidEnter(index, step = 50L)
     Box(Modifier.fillMaxWidth().liquidEnter(enter, rise = 14.dp)) {
-        WallpaperPersonalizationSection(backdrop = backdrop)
+        WallpaperPersonalizationSection(backdrop = backdrop, hazeState = hazeState)
     }
 }
 
@@ -1135,6 +1142,7 @@ private fun handleShopUrl(view: WebView, url: String): Boolean {
 @Composable
 private fun SettingsTab(
     backdrop: Backdrop,
+    hazeState: HazeState,
     session: SessionData,
     onLogout: () -> Unit,
     tabAnim: String,
@@ -1157,7 +1165,7 @@ private fun SettingsTab(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsHeader("账号、外观与关于")
         SettingsAccountCard(
-            backdrop = backdrop,
+            hazeState = hazeState,
             nick = nick,
             mail = session.email,
             initial = nick.take(1).ifBlank { null },
@@ -1167,14 +1175,14 @@ private fun SettingsTab(
             index = 0,
             onAction = onLogout,
         )
-        WallpaperGroup(backdrop = backdrop, index = 1)
+        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 1)
         AppearanceGroup(
-            backdrop = backdrop,
+            hazeState = hazeState,
             index = 2,
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        AboutGroup(backdrop = backdrop, index = 3, online = online, float = float)
+        AboutGroup(hazeState = hazeState, index = 3, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1182,6 +1190,7 @@ private fun SettingsTab(
 @Composable
 private fun GuestSettings(
     backdrop: Backdrop,
+    hazeState: HazeState,
     onLogin: () -> Unit,
     tabAnim: String,
     onTabAnimChange: (String) -> Unit,
@@ -1200,7 +1209,7 @@ private fun GuestSettings(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SettingsHeader("账号、外观与关于")
         SettingsAccountCard(
-            backdrop = backdrop,
+            hazeState = hazeState,
             nick = "未登录",
             mail = "登录后同步头像与私信",
             initial = null,
@@ -1210,14 +1219,14 @@ private fun GuestSettings(
             index = 0,
             onAction = onLogin,
         )
-        WallpaperGroup(backdrop = backdrop, index = 1)
+        WallpaperGroup(backdrop = backdrop, hazeState = hazeState, index = 1)
         AppearanceGroup(
-            backdrop = backdrop,
+            hazeState = hazeState,
             index = 2,
             tabAnim = tabAnim,
             onTabAnimChange = onTabAnimChange,
         )
-        AboutGroup(backdrop = backdrop, index = 3, online = online, float = float)
+        AboutGroup(hazeState = hazeState, index = 3, online = online, float = float)
         Spacer(Modifier.height(24.dp))
     }
 }
