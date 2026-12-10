@@ -101,13 +101,14 @@ object Injector {
     }
 
     /**
-     * [watch] = true：注入器先监听进程启动，调用方随后拉起游戏；
+     * [launch] = true：游戏没在跑，由注入器自己 `--launch --delay 1000000` 拉起并早期注入
+     * （libly 要赶在 Unity/JNI 初始化前 hook，`--watch` 挂不上）；
      * false：直接 attach 已经在跑的进程。
      */
     suspend fun inject(
         ctx: Context,
         so: File,
-        watch: Boolean,
+        launch: Boolean,
         phase: (String) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
         if (!rootAvailable()) {
@@ -117,27 +118,34 @@ object Injector {
         val prep = stage(ctx, so)
         if (prep != null) return@withContext fail("准备失败", prep)
 
+        val target = if (launch) null else pidOf()
+        if (!launch && target == null) {
+            return@withContext fail("注入失败", "没找到${GAME_LABEL}的进程，请重试")
+        }
         val name = safeName(so.name)
         // 唯一 memfd 名：同设备上别的工具可能已经注入同名 SO，靠名字区分这次注入
         val tag = "xy" + System.currentTimeMillis() % 1_000_000L + "-" + name.take(28)
-        phase(if (watch) "等待游戏进程启动" else "attach 到运行中的游戏")
+        phase(if (launch) "正在启动游戏并注入（约 2 秒）" else "attach 到运行中的游戏")
         val cmd = buildString {
-            append("'$BIN' --package $GAME_PKG --memfd --memfd-name '$tag'")
-            append(" --libs '$WORK_DIR/$name'")
-            if (watch) append(" --watch --timeout 10000") else append(" --timeout 5000")
+            append("'$BIN' ")
+            append(if (launch) "--package $GAME_PKG" else "--pid $target")
+            append(" --libs '$WORK_DIR/$name' --memfd --memfd-name '$tag'")
+            if (launch) append(" --launch --delay 1000000 --timeout 15000")
+            else append(" --timeout 5000")
         }
-        val r = exec(cmd, if (watch) 45_000 else 25_000)
+        val r = exec(cmd, if (launch) 40_000 else 25_000)
         if (r.timedOut) {
             return@withContext fail(
                 "注入超时",
-                if (watch) "等游戏启动 45 秒仍未成功" else "attach 25 秒没返回",
+                if (launch) "启动并注入 40 秒仍未返回" else "attach 25 秒没返回",
                 r.out,
                 pidOf(),
             )
         }
 
         phase("核对 /proc/<pid>/maps")
-        val pid = pidOf()
+        // --launch 是注入器自己拉起进程，游戏要几百毫秒才出现；等到了再查 maps
+        val pid = if (launch) waitForPid(12_000) else target
         val verified = pid != null && mapsHas(pid, tag)
 
         val log = "\$ su -c $cmd\n" + r.out
@@ -155,8 +163,19 @@ object Injector {
                 verified = verified,
             )
         } else {
-            fail("注入失败", reason(r.out, r.code, watch), log, pid)
+            fail("注入失败", reason(r.out, r.code), log, pid)
         }
+    }
+
+    /** 注入器拉起游戏后，等进程真正出现（最多 [timeoutMs]）。 */
+    private fun waitForPid(timeoutMs: Long): Int? {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val pid = pidOf()
+            if (pid != null) return pid
+            Thread.sleep(300)
+        }
+        return null
     }
 
     private fun mapsHas(pid: Int, name: String): Boolean {
@@ -164,7 +183,7 @@ object Injector {
         return (r.out.trim().toIntOrNull() ?: 0) > 0
     }
 
-    private fun reason(out: String, code: Int, watch: Boolean): String = when {
+    private fun reason(out: String, code: Int): String = when {
         out.contains("Permission denied", true) || out.contains("Operation not permitted", true) ->
             "attach 被拒绝：Root 未授权，或游戏有反调试保护"
         out.contains("Couldn't find process ID", true) ->
@@ -175,7 +194,6 @@ object Injector {
             "设备内核不支持 memfd，换一台设备或用 --free 模式"
         out.contains("Unknown argument", true) ->
             "注入器版本不匹配（不支持 --memfd-name），请更新 APK"
-        watch && code != 0 -> "等游戏启动时注入失败（详见日志）"
         else -> "注入器退出码 $code"
     }
 
