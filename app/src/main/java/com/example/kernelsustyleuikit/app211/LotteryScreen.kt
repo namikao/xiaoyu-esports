@@ -182,6 +182,7 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
         val w = wheel ?: return
         if (spinning || w.items.isEmpty()) return
         // 免费盘只扣积分；收费盘先让玩家选券还是积分
+        android.util.Log.i("XYPAY", "wheel spin mode=$mode cost=${info?.paid?.cost} -> payOpen")
         if (mode == "paid") payOpen = true else draw(s.token, w, null)
     }
 
