@@ -253,6 +253,8 @@ object Api {
         return LotteryInfo(
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            // 老后端还没这字段时按默认 1000 算，弹层价格才不会串
+            pointsPerTicket = o.optInt("points_per_ticket", 1000).takeIf { it > 0 } ?: 1000,
             canCheckin = o.optBoolean("can_checkin"),
             checkinReward = o.optInt("checkin_reward"),
             free = wheel("free"),
@@ -295,16 +297,17 @@ object Api {
             cost = o.optInt("cost", 1),
             points = o.optInt("points"),
             tickets = o.optInt("tickets"),
+            pointsPerTicket = o.optInt("points_per_ticket", 1000).takeIf { it > 0 } ?: 1000,
             roundId = r.optInt("id"),
             winners = parseWinners(o.optJSONArray("winners")),
         )
     }
 
-    suspend fun boxOpen(token: String, no: Int): BoxOpened {
+    suspend fun boxOpen(token: String, no: Int, pay: String? = null): BoxOpened {
         val o = JSONObject(
             exec(
                 Request.Builder().url("$BASE/api/v1/box/open")
-                    .post(obj("no" to no).toRequestBody(jsonType))
+                    .post(obj("no" to no, "pay" to pay).toRequestBody(jsonType))
                     .apply { header("Authorization", "Bearer $token") }.build()
             )
         )
@@ -341,11 +344,11 @@ object Api {
         )
     }
 
-    suspend fun lotteryScratch(token: String): LotteryScratch {
+    suspend fun lotteryScratch(token: String, pay: String? = null): LotteryScratch {
         val o = JSONObject(
             exec(
                 Request.Builder().url("$BASE/api/v1/lottery/scratch")
-                    .post("".toRequestBody(jsonType))
+                    .post(obj("pay" to pay).toRequestBody(jsonType))
                     .apply { header("Authorization", "Bearer $token") }.build()
             )
         )
@@ -365,10 +368,10 @@ object Api {
         )
     }
 
-    suspend fun lotteryDraw(token: String, mode: String): LotteryResult {
+    suspend fun lotteryDraw(token: String, mode: String, pay: String? = null): LotteryResult {
         val o = JSONObject(
             exec(Request.Builder().url("$BASE/api/v1/lottery/draw")
-                .post(obj("mode" to mode).toRequestBody(jsonType))
+                .post(obj("mode" to mode, "pay" to pay).toRequestBody(jsonType))
                 .apply { header("Authorization", "Bearer $token") }.build())
         )
         val p = o.optJSONObject("prize") ?: JSONObject()
@@ -662,6 +665,7 @@ data class LotteryWheel(val cost: Int, val items: List<LotteryPrize>)
 data class LotteryInfo(
     val points: Int,
     val tickets: Int,
+    val pointsPerTicket: Int = 1000,
     val canCheckin: Boolean,
     val checkinReward: Int,
     val free: LotteryWheel,
@@ -733,6 +737,7 @@ data class BoxInfo(
     val cost: Int,
     val points: Int,
     val tickets: Int,
+    val pointsPerTicket: Int = 1000,
     val roundId: Int = 0,
     val winners: List<Winner> = emptyList(),
 )

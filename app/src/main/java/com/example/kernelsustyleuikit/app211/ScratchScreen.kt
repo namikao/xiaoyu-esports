@@ -100,6 +100,7 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
     var card by remember { mutableStateOf<LotteryScratch?>(null) }
     var revealed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var payOpen by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var soundOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
@@ -127,22 +128,31 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
 
     LaunchedEffect(session?.token) { load() }
 
-    fun start() {
-        val s = session ?: run { onNeedLogin(); return }
-        if (loading) return
-        if (card != null && !revealed) return
+    fun scratch(token: String, pay: String?) {
         loading = true
         err = null
         scope.launch {
-            runCatching { Api.lotteryScratch(s.token) }
+            runCatching { Api.lotteryScratch(token, pay) }
                 .onSuccess { r ->
                     card = r
                     revealed = false
-                    runCatching { Api.lottery(s.token) }.onSuccess { info = it }
+                    runCatching { Api.lottery(token) }.onSuccess { info = it }
                 }
                 .onFailure { err = it.message }
             loading = false
         }
+    }
+
+    fun start() {
+        val s = session ?: run { onNeedLogin(); return }
+        if (loading) return
+        if (card != null && !revealed) return
+        // 每天首次免费，不弹支付；之后先让玩家选券还是积分
+        if (info?.scratchFree != true) {
+            payOpen = true
+            return
+        }
+        scratch(s.token, null)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -151,7 +161,13 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            AppTopBar(soundOn = soundOn, onBack = onClose, onSound = { soundOn = !soundOn })
+            AppTopBar(
+                soundOn = soundOn,
+                onBack = onClose,
+                onSound = { soundOn = !soundOn },
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+            )
 
             Column(
                 Modifier
@@ -211,6 +227,21 @@ private fun ScratchPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
             },
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
         )
+
+        if (payOpen) {
+            PaySheet(
+                backdrop = bd,
+                cost = info?.scratchCost ?: 1,
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+                pointsPerTicket = info?.pointsPerTicket ?: 1000,
+                onDismiss = { payOpen = false },
+                onPick = { pay ->
+                    payOpen = false
+                    session?.let { scratch(it.token, pay) }
+                },
+            )
+        }
     }
 }
 
@@ -266,6 +297,7 @@ private fun ScratchStage(
                                 foil = foil,
                                 free = info?.scratchFree == true,
                                 cost = info?.scratchCost ?: 1,
+                                unit = info?.pointsPerTicket ?: 1000,
                                 onStart = onStart,
                                 onReveal = onReveal,
                             )
@@ -288,6 +320,7 @@ private fun ScratchFace(
     foil: Bitmap?,
     free: Boolean,
     cost: Int,
+    unit: Int,
     onStart: () -> Unit,
     onReveal: () -> Unit,
 ) {
@@ -514,7 +547,7 @@ private fun ScratchFace(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (free) "免费" else "消耗 $cost 张抽奖券",
+                    if (free) "免费" else "$cost 张券 / ${cost * unit} 积分",
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -661,6 +694,7 @@ private fun ScratchInfo(
 @Composable
 private fun ScratchDetails(backdrop: Backdrop, info: LotteryInfo?) {
     val cost = info?.scratchCost ?: 1
+    val unit = info?.pointsPerTicket ?: 1000
     LiquidGlassBox(
         backdrop = backdrop,
         modifier = Modifier
@@ -680,7 +714,7 @@ private fun ScratchDetails(backdrop: Backdrop, info: LotteryInfo?) {
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                "每天首次刮卡免费，之后每张消耗 $cost 张抽奖券。\n" +
+                "每天首次刮卡免费，之后每张消耗 $cost 张抽奖券或 ${cost * unit} 积分（1 张券 = $unit 积分）。\n" +
                     "手指在涂层上涂抹，刮开 55% 自动揭晓。\n" +
                     "抽到卡密请及时复制保存；实物奖品截图找客服领取。\n" +
                     "奖品随机，理性参与。",
@@ -706,6 +740,7 @@ private fun ScratchDock(
 ) {
     val cost = info?.scratchCost ?: 1
     val tickets = info?.tickets ?: 0
+    val unit = info?.pointsPerTicket ?: 1000
     val free = info?.scratchFree == true
     val waiting = card != null && !revealed
     Box(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -746,7 +781,7 @@ private fun ScratchDock(
                             !loggedIn -> "登录就能开刮"
                             waiting -> "用手指在涂层上涂抹"
                             free -> "免费"
-                            else -> "消耗 $cost 张抽奖券 · 余 $tickets 张"
+                            else -> "$cost 张券 或 ${cost * unit} 积分 · 券余 $tickets"
                         },
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 11.sp,

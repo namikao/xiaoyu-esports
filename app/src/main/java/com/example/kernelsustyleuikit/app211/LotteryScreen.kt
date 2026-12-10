@@ -112,6 +112,7 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
     var info by remember { mutableStateOf<LotteryInfo?>(null) }
     var mode by remember { mutableStateOf("free") }
     var spinning by remember { mutableStateOf(false) }
+    var payOpen by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<LotteryResult?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val rotation = remember { Animatable(0f) }
@@ -133,15 +134,11 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
 
     val wheel = if (mode == "paid") info?.paid else info?.free
 
-    fun spin() {
-        val s = session ?: run { onNeedLogin(); return }
-        val w = wheel ?: return
-        if (spinning || w.items.isEmpty()) return
-        val token = s.token
+    fun draw(token: String, w: LotteryWheel, pay: String?) {
         scope.launch {
             spinning = true
             err = null
-            runCatching { Api.lotteryDraw(token, mode) }
+            runCatching { Api.lotteryDraw(token, mode, pay) }
                 .onSuccess { r ->
                     val n = w.items.size
                     val sweep = 360f / n
@@ -178,6 +175,14 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                 .onFailure { err = it.message }
             spinning = false
         }
+    }
+
+    fun spin() {
+        val s = session ?: run { onNeedLogin(); return }
+        val w = wheel ?: return
+        if (spinning || w.items.isEmpty()) return
+        // 免费盘只扣积分；收费盘先让玩家选券还是积分
+        if (mode == "paid") payOpen = true else draw(s.token, w, null)
     }
 
     fun checkin() {
@@ -229,8 +234,9 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                     modifier = Modifier.weight(1f),
                 ) { if (!spinning) mode = "free" }
                 ModeChip(
-                    title = "收费 · 抽奖券",
-                    sub = "每次 ${info?.paid?.cost ?: 0} 张券",
+                    title = "付费 · 券或积分",
+                    sub = "每次 ${info?.paid?.cost ?: 0} 张券 / " +
+                        "${(info?.paid?.cost ?: 0) * (info?.pointsPerTicket ?: 1000)} 积分",
                     selected = mode == "paid",
                     index = 2,
                     backdrop = bd,
@@ -313,6 +319,23 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
             )
         }
 
+        if (payOpen) {
+            PaySheet(
+                backdrop = bd,
+                cost = info?.paid?.cost ?: 1,
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+                pointsPerTicket = info?.pointsPerTicket ?: 1000,
+                onDismiss = { payOpen = false },
+                onPick = { pay ->
+                    payOpen = false
+                    val s = session
+                    val w = info?.paid
+                    if (s != null && w != null) draw(s.token, w, pay)
+                },
+            )
+        }
+
     }
 }
 
@@ -344,7 +367,7 @@ private fun LotteryHeader(points: Int, tickets: Int, onClose: () -> Unit) {
 }
 
 @Composable
-private fun BalancePill(label: String, value: Int, color: Color) {
+internal fun BalancePill(label: String, value: Int, color: Color) {
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
