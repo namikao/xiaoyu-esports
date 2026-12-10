@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import dev.chrisbanes.haze.HazeState
 import top.yukonga.miuix.kmp.blur.Backdrop
 
 private val PointGold = Color(0xFFFFD35C)
@@ -71,6 +72,7 @@ private val TicketCyan = Color(0xFF9BE7FF)
 @Composable
 internal fun HomeTab(
     backdrop: Backdrop,
+    haze: HazeState,
     session: SessionData?,
     announce: Announce?,
     walletTick: Int,
@@ -99,7 +101,7 @@ internal fun HomeTab(
         Spacer(Modifier.height(18.dp))
 
         HomeHero(
-            backdrop = backdrop,
+            haze = haze,
             session = session,
             points = balance?.points ?: 0,
             tickets = balance?.tickets ?: 0,
@@ -125,7 +127,7 @@ internal fun HomeTab(
             ) {
                 row.forEachIndexed { colIndex, entry ->
                     HomeEntryCard(
-                        backdrop = backdrop,
+                        haze = haze,
                         entry = entry,
                         index = rowIndex * 2 + colIndex,
                         modifier = Modifier.weight(1f),
@@ -153,7 +155,7 @@ private data class HomeEntry(
 
 @Composable
 private fun HomeHero(
-    backdrop: Backdrop,
+    haze: HazeState,
     session: SessionData?,
     points: Int,
     tickets: Int,
@@ -164,12 +166,11 @@ private fun HomeHero(
     val nick = session?.nick?.takeIf { it.isNotBlank() } ?: session?.email?.substringBefore("@").orEmpty()
     val guestMod = if (session == null) Modifier.glassClickable { onNeedLogin() } else Modifier
 
-    LiquidGlassBox(
-        backdrop = backdrop,
+    HazeGlassBox(
+        state = haze,
         modifier = modifier.fillMaxWidth().liquidEnter(enter, rise = 10.dp).then(guestMod),
-        style = LiquidGlassStyle.Panel,
-        radius = 26.dp,
-        surfaceAlphaOverride = 0.13f,
+        shape = RoundedCornerShape(26.dp),
+        tint = Color.White.copy(alpha = 0.13f),
     ) {
         // 渐变光晕压在玻璃面、内容之下
         Box(
@@ -263,15 +264,15 @@ private fun HeroStat(label: String, value: Int, tint: Color, modifier: Modifier 
 
 @Composable
 private fun HomeEntryCard(
-    backdrop: Backdrop,
+    haze: HazeState,
     entry: HomeEntry,
     index: Int,
     modifier: Modifier = Modifier,
 ) {
     val enter = rememberLiquidEnter(index = index + 1, step = 45L)
     val scope = rememberCoroutineScope()
-    LiquidGlassBox(
-        backdrop = backdrop,
+    HazeGlassBox(
+        state = haze,
         modifier = modifier
             .height(118.dp)
             .liquidEnter(enter, rise = 8.dp)
@@ -282,9 +283,8 @@ private fun HomeEntryCard(
                     entry.onOpen()
                 }
             },
-        style = LiquidGlassStyle.Panel,
-        radius = 24.dp,
-        surfaceAlphaOverride = 0.12f,
+        shape = RoundedCornerShape(24.dp),
+        tint = Color.White.copy(alpha = 0.12f),
     ) {
         Box(Modifier.fillMaxSize().padding(14.dp)) {
             Column(Modifier.fillMaxSize()) {
