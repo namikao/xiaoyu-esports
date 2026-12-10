@@ -13,6 +13,20 @@
     </div>
 
     <div class="xy-card">
+      <div class="field">
+        <div class="field-label">破晓参数/教学链接</div>
+        <a-input
+          v-model="tutorial"
+          placeholder="https://… 留空则 App 隐藏破晓入口"
+          allow-clear
+        />
+        <p class="hint">
+          App 内「破晓」用内置浏览器打开这个链接（小飞机网盘：参数图 + 教程视频）。留空即隐藏入口。
+        </p>
+      </div>
+    </div>
+
+    <div class="xy-card">
       <a-spin :loading="loading" style="width: 100%">
         <div v-for="(row, i) in rows" :key="i" class="row">
           <a-input v-model="row.k" class="k" placeholder="键，如 shop_url" />
@@ -31,6 +45,7 @@ import { Message } from '@arco-design/web-vue'
 import { api } from '../api'
 
 const rows = ref([])
+const tutorial = ref('')
 const loading = ref(false)
 const saving = ref(false)
 
@@ -38,7 +53,10 @@ async function load() {
   loading.value = true
   try {
     const kv = await api('/api/admin/config')
-    rows.value = Object.entries(kv || {}).map(([k, v]) => ({ k, v: String(v) }))
+    tutorial.value = (kv && kv.tutorial_url) || ''
+    rows.value = Object.entries(kv || {})
+      .filter(([k]) => k !== 'tutorial_url')
+      .map(([k, v]) => ({ k, v: String(v) }))
   } catch (e) {
     Message.error(e.message)
   } finally {
@@ -51,7 +69,7 @@ function addRow() {
 }
 
 async function save() {
-  const items = {}
+  const items = { tutorial_url: tutorial.value.trim() }
   for (const r of rows.value) {
     if (r.k.trim()) items[r.k.trim()] = r.v
   }
@@ -88,6 +106,20 @@ onMounted(load)
   gap: 10px;
   margin-bottom: 8px;
   align-items: center;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.field-label {
+  font-weight: 600;
+}
+.hint {
+  margin: 0;
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .row .k {
   flex: 0 0 32%;

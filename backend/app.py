@@ -177,6 +177,8 @@ DEFAULT_CONFIG = {
     "announcement_sound": "0",
     "shop_url": "https://www.391fk.com/shop/ams",
     "notice_tip": "",
+    # 破晓参数/教学：App 用内置浏览器打开；空字符串表示隐藏入口。
+    "tutorial_url": "https://share.feijipan.com/s/gUy7qCeY",
 }
 
 
