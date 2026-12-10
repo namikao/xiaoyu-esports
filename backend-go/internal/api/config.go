@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -40,27 +42,63 @@ type tutorialItem struct {
 	URL  string `json:"url"`
 }
 
-// publicTutorial 破晓参数/教学页内容：App 原生渲染 9 张参数图 + 2 个视频。
-// tutorial_json 解析失败或为空就回退内置默认，App 永远拿得到列表。
-func (s *Server) publicTutorial(w http.ResponseWriter, r *http.Request) {
-	type tutorialData struct {
+// tutorialPayload /api/v1/tutorial 的完整响应。version 是内容 hash，
+// App 拿它判断本地缓存要不要重下；updated_at 只是给后台看的。
+type tutorialPayload struct {
+	Version   string         `json:"version"`
+	UpdatedAt string         `json:"updated_at"`
+	Images    []tutorialItem `json:"images"`
+	Videos    []tutorialItem `json:"videos"`
+}
+
+// tutorialData 解析 tutorial_json（坏或空就回退内置默认），再算出版本号。
+func (s *Server) tutorialData() tutorialPayload {
+	var out tutorialPayload
+	cfg, err := s.appConfig()
+	raw := ""
+	if err == nil {
+		raw = cfg["tutorial_json"]
+		_ = s.Store.DB.QueryRow(`SELECT updated_at FROM app_config WHERE k='tutorial_json'`).Scan(&out.UpdatedAt)
+	}
+	body := struct {
 		Images []tutorialItem `json:"images"`
 		Videos []tutorialItem `json:"videos"`
+	}{}
+	if json.Unmarshal([]byte(raw), &body) != nil || len(body.Images)+len(body.Videos) == 0 {
+		raw = db.DefaultTutorialJSON
+		body = struct {
+			Images []tutorialItem `json:"images"`
+			Videos []tutorialItem `json:"videos"`
+		}{}
+		_ = json.Unmarshal([]byte(raw), &body)
 	}
-	var out tutorialData
-	cfg, err := s.appConfig()
-	if err != nil || json.Unmarshal([]byte(cfg["tutorial_json"]), &out) != nil ||
-		len(out.Images)+len(out.Videos) == 0 {
-		out = tutorialData{}
-		_ = json.Unmarshal([]byte(db.DefaultTutorialJSON), &out)
+	if body.Images == nil {
+		body.Images = []tutorialItem{}
 	}
-	if out.Images == nil {
-		out.Images = []tutorialItem{}
+	if body.Videos == nil {
+		body.Videos = []tutorialItem{}
 	}
-	if out.Videos == nil {
-		out.Videos = []tutorialItem{}
-	}
-	writeJSON(w, http.StatusOK, out)
+	sum := sha1.Sum([]byte(raw))
+	out.Version = hex.EncodeToString(sum[:])[:12]
+	out.Images = body.Images
+	out.Videos = body.Videos
+	return out
+}
+
+// publicTutorial 破晓参数/教学页内容：App 原生渲染 9 张参数图 + 2 个视频。
+func (s *Server) publicTutorial(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.tutorialData())
+}
+
+// adminTutorial 后台配置页显示当前版本与更新时间。
+func (s *Server) adminTutorial(w http.ResponseWriter, r *http.Request) {
+	d := s.tutorialData()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":    d.Version,
+		"updated_at": d.UpdatedAt,
+		"images":     len(d.Images),
+		"videos":     len(d.Videos),
+	})
 }
 
 // publicVersion App 启动时拉一次：version_code 大于本机版本就提示更新，force 时不可跳过。

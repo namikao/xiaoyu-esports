@@ -33,9 +33,16 @@ func TestPublicTutorial(t *testing.T) {
 		t.Fatalf("默认应为 9 图 2 视频，实际 HTTP %d %+v", code, got)
 	}
 
+	defVer := got.Version
+	if len(defVer) != 12 {
+		t.Fatalf("version 应是 12 位 hash，实际 %q", defVer)
+	}
+
 	set(`{"images":[{"name":"只有一张","url":"https://x/a.jpg"}],"videos":[]}`)
 	if _, got := get(); len(got.Images) != 1 || got.Images[0].Name != "只有一张" || len(got.Videos) != 0 {
 		t.Fatalf("后台配置应生效：%+v", got)
+	} else if got.Version == defVer {
+		t.Fatalf("内容变了 version 必须变：%q", got.Version)
 	}
 
 	for _, bad := range []string{"", "not json", `{"images":[],"videos":[]}`} {
@@ -47,6 +54,8 @@ func TestPublicTutorial(t *testing.T) {
 }
 
 type tutorialList struct {
-	Images []tutorialItem `json:"images"`
-	Videos []tutorialItem `json:"videos"`
+	Version   string         `json:"version"`
+	UpdatedAt string         `json:"updated_at"`
+	Images    []tutorialItem `json:"images"`
+	Videos    []tutorialItem `json:"videos"`
 }

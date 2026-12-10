@@ -148,6 +148,7 @@ object Api {
         return runCatching {
             val o = JSONObject(text ?: "")
             TutorialData(
+                version = o.optString("version").trim(),
                 images = parseTutorialItems(o.optJSONArray("images")),
                 videos = parseTutorialItems(o.optJSONArray("videos")),
             )
@@ -642,9 +643,11 @@ data class AppConfig(
 data class TutorialItem(val name: String, val url: String)
 
 /**
- * 破晓参数/教学页内容。Default 与后端 db.DefaultTutorialJSON 一致，断网时也能看。
+ * 破晓参数/教学页内容。version 是后端内容 hash，用来判断本地缓存要不要重下；
+ * Default 与后端 db.DefaultTutorialJSON 一致，断网时也能看（version 为空 = 不触发缓存）。
  */
 data class TutorialData(
+    val version: String = "",
     val images: List<TutorialItem> = emptyList(),
     val videos: List<TutorialItem> = emptyList(),
 ) {

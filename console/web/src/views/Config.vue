@@ -14,7 +14,12 @@
 
     <div class="xy-card">
       <div class="field">
-        <div class="field-label">破晓参数 · 教学内容（JSON）</div>
+        <div class="field-label">
+          破晓参数 · 教学内容（JSON）
+          <span v-if="meta.version" class="meta">
+            版本 {{ meta.version }} · 更新于 {{ meta.updated_at || '—' }}
+          </span>
+        </div>
         <a-textarea
           v-model="tutorialJson"
           :auto-size="{ minRows: 6, maxRows: 18 }"
@@ -79,6 +84,7 @@ const rows = ref([])
 const tutorial = ref('')
 const mirror = ref('')
 const tutorialJson = ref('')
+const meta = ref({ version: '', updated_at: '' })
 const loading = ref(false)
 const saving = ref(false)
 
@@ -89,6 +95,7 @@ async function load() {
     tutorial.value = (kv && kv.tutorial_url) || ''
     mirror.value = (kv && kv.tutorial_mirror_url) || ''
     tutorialJson.value = (kv && kv.tutorial_json) || ''
+    meta.value = await api('/api/admin/tutorial').catch(() => ({ version: '', updated_at: '' }))
     rows.value = Object.entries(kv || {})
       .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url' && k !== 'tutorial_json')
       .map(([k, v]) => ({ k, v: String(v) }))
@@ -162,6 +169,12 @@ onMounted(load)
 }
 .field-label {
   font-weight: 600;
+}
+.meta {
+  margin-left: 10px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--color-text-3);
 }
 .hint {
   margin: 0;

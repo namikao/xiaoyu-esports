@@ -100,6 +100,7 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("PUT /api/admin/announcements/{id}", s.requireAdmin(s.adminUpdateAnnouncement))
 	m.HandleFunc("DELETE /api/admin/announcements/{id}", s.requireAdmin(s.adminDeleteAnnouncement))
 	m.HandleFunc("GET /api/admin/config", s.requireAdmin(s.adminGetConfig))
+	m.HandleFunc("GET /api/admin/tutorial", s.requireAdmin(s.adminTutorial))
 	m.HandleFunc("PUT /api/admin/config", s.requireAdmin(s.adminSetConfig))
 	m.HandleFunc("GET /api/admin/feedback", s.requireAdmin(s.adminListFeedback))
 	m.HandleFunc("PATCH /api/admin/feedback/{id}", s.requireAdmin(s.adminPatchFeedback))

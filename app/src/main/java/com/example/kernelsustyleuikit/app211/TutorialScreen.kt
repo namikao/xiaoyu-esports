@@ -11,7 +11,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -57,6 +56,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,6 +79,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,14 +105,12 @@ import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
 /** 整屏浮层开关 + 网盘链接（由 MainTabs 拉一次后台 config 写入）。 */
 object TutorialState {
@@ -125,12 +125,6 @@ object TutorialState {
 
 private val TutorialBg = Color(0xFF0B1020)
 private val TutorialAccent = Color(0xFF8EE4CF)
-
-/** 图片下载：九张一次拉完，点开全屏是即时的。 */
-private val imageClient = OkHttpClient.Builder()
-    .connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(20, TimeUnit.SECONDS)
-    .build()
 
 /** 页面上的两个整屏浮层（看图 / 视频全屏），返回键先退它们再退整页。 */
 private class TutorialUi {
@@ -160,10 +154,19 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
     val haze = rememberHazeState()
     var data by remember { mutableStateOf<TutorialData?>(null) }
     var lastViewer by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var cacheJob by remember { mutableStateOf<Job?>(null) }
+    var cacheCancelled by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        TutorialCache.init(ctx)
         // 3 秒拿不到就用内置默认，入口不能卡在转圈上
-        data = withTimeoutOrNull(3000) { Api.tutorial() } ?: TutorialData.Default
+        val remote = withTimeoutOrNull(3000) { Api.tutorial() } ?: TutorialData.Default
+        data = remote
+        // 首屏先把资源缓存到本地，之后断网也能看
+        if (remote.version.isNotBlank() && !TutorialCache.isCached(ctx, remote)) {
+            cacheJob = scope.launch { TutorialCache.ensure(ctx, remote) }
+        }
     }
 
     val images = data?.images.orEmpty()
@@ -171,12 +174,15 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
     val bitmaps = remember { mutableStateMapOf<String, Bitmap>() }
     val failed = remember { mutableStateMapOf<String, Boolean>() }
 
-    LaunchedEffect(images) {
+    // 缓存进度变了就重试还没解出来的图：先缓存、后显示，避免重复下载
+    val cacheProgress = TutorialCache.progress
+    LaunchedEffect(images, cacheProgress?.done) {
         coroutineScope {
             images.forEach { item ->
                 if (bitmaps.containsKey(item.url) || failed.containsKey(item.url)) return@forEach
+                if (TutorialCache.local(ctx, item.url) == null && cacheProgress != null) return@forEach
                 launch {
-                    val bmp = withContext(Dispatchers.IO) { loadTutorialBitmap(item.url) }
+                    val bmp = withContext(Dispatchers.IO) { loadTutorialBitmap(ctx, item.url) }
                     if (bmp != null) bitmaps[item.url] = bmp else failed[item.url] = true
                 }
             }
@@ -208,6 +214,26 @@ private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        CacheStatusCard(
+                            ctx = ctx,
+                            data = data,
+                            progress = cacheProgress,
+                            error = TutorialCache.error,
+                            cancelled = cacheCancelled,
+                            onCancel = {
+                                cacheJob?.cancel()
+                                TutorialCache.cancel()
+                                cacheCancelled = true
+                            },
+                            onRetry = {
+                                val d = data ?: return@CacheStatusCard
+                                cacheCancelled = false
+                                TutorialCache.clearError()
+                                cacheJob = scope.launch { TutorialCache.ensure(ctx, d) }
+                            },
+                        )
+                    }
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         SectionTitle("参数图", "${images.size} 张 · 点开可放大")
                     }
@@ -373,6 +399,127 @@ private fun SectionTitle(title: String, hint: String) {
         Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(8.dp))
         Text(hint, color = Color.White.copy(alpha = 0.42f), fontSize = 10.5.sp, modifier = Modifier.padding(bottom = 2.dp))
+    }
+}
+
+/* ---------------- 缓存状态 ---------------- */
+
+@Composable
+private fun CacheStatusCard(
+    ctx: Context,
+    data: TutorialData?,
+    progress: TutorialCache.Progress?,
+    error: String?,
+    cancelled: Boolean,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val cached = data != null && TutorialCache.isCached(ctx, data)
+    val shape = RoundedCornerShape(14.dp)
+    val bg = Color.White.copy(alpha = 0.06f)
+
+    if (progress == null && error == null && (cached || cancelled)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .clip(shape)
+                .background(bg)
+                .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (cached) Icons.Rounded.CheckCircle else Icons.Rounded.CloudDownload,
+                contentDescription = null,
+                tint = if (cached) TutorialAccent else Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                if (cached) "已缓存 · 断网也能看" else "缓存已暂停",
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 11.5.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (!cached) {
+                Text(
+                    "继续缓存",
+                    color = TutorialAccent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .glassClickable(onClick = onRetry)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+        return
+    }
+    if (progress == null && error == null) return
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    error != null -> "缓存失败"
+                    progress != null -> "正在缓存教学资源"
+                    else -> "教学资源未缓存"
+                },
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                when {
+                    error != null -> "重试"
+                    progress != null -> "取消"
+                    else -> "缓存"
+                },
+                color = if (error != null) Color(0xFFFF9E80) else TutorialAccent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .glassClickable(onClick = if (progress != null) onCancel else onRetry)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress.overall },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                color = TutorialAccent,
+                trackColor = Color.White.copy(alpha = 0.12f),
+                strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                "${progress.done}/${progress.total} · ${progress.currentName}",
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                error ?: "图片和视频会下载到本机，之后断网也能看",
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = 10.5.sp,
+                maxLines = 2,
+            )
+        }
     }
 }
 
@@ -672,13 +819,17 @@ private fun TutorialVideo(
         }
     }
 
+    val localVideo = TutorialCache.local(LocalContext.current, item.url)
     val shape = if (fullscreen) RectangleShape else RoundedCornerShape(16.dp)
     Box(modifier.clip(shape).background(Color.Black)) {
+        key(localVideo?.absolutePath) {
         AndroidView(
             factory = { c ->
                 VideoView(c).apply {
                     // 不设 MediaController：控件全部由 Compose 叠在上面
-                    setVideoURI(Uri.parse(item.url))
+                    // 缓存好了就播本地文件，没缓存先流播
+                    if (localVideo != null) setVideoPath(localVideo.absolutePath)
+                    else setVideoURI(Uri.parse(item.url))
                     setOnPreparedListener { mp ->
                         duration = mp.duration
                         mp.isLooping = false
@@ -702,6 +853,7 @@ private fun TutorialVideo(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        }
 
         // 底部渐变 + 控制条
         Column(
@@ -822,19 +974,6 @@ private fun fmtTime(ms: Int): String {
 }
 
 /* ---------------- 下载 / 保存 ---------------- */
-
-/** 拉一张参数图并按长边压到 1600px 内：九张原图全尺寸会吃掉几十 MB。 */
-private fun loadTutorialBitmap(url: String): Bitmap? = runCatching {
-    imageClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-        if (!resp.isSuccessful) return@use null
-        val bytes = resp.body.bytes()
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
-}.getOrNull()
 
 /** 存相册：Android 10+ 走 MediaStore，不申请 WRITE_EXTERNAL_STORAGE。 */
 private fun saveTutorialImage(ctx: Context, item: TutorialItem, bmp: Bitmap): Boolean {
