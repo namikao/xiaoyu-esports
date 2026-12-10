@@ -506,10 +506,6 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                 onClose = { RedeemState.open = false },
             )
         }
-        // 查排名还留在客服页，不开弹入动画
-        if (QiuqiuState.open) {
-            QiuqiuOverlay(onClose = { QiuqiuState.open = false })
-        }
         // 破晓参数 · 教学：整屏内置浏览器
         LotteryOverlayPop(TutorialState.open) {
             TutorialOverlay(onClose = { TutorialState.open = false })

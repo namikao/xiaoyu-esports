@@ -62,7 +62,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -230,9 +229,6 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                         }
                     }
                 }
-                item {
-                    RankCard(hazeState) { QiuqiuState.open = true }
-                }
                 if (err != null) {
                     item {
                         Text(
@@ -244,54 +240,6 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
                     }
                 }
             }
-        }
-    }
-}
-
-/** 查排名入口：抽奖四件套搬去首页后，客服页只留这一个工具卡。 */
-@Composable
-private fun RankCard(hazeState: HazeState, onClick: () -> Unit) {
-    HazeGlassBox(
-        state = hazeState,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp)
-            .glassEnter(rememberGlassEnter(0))
-            .glassClickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
-        tint = Color.White.copy(alpha = 0.12f),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF3FD0FF), Color(0xFF57E0B8)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Leaderboard,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("查排名", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "球球号 · 排名 / 批量",
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Text("进入 ›", color = Color(0xFF7CD2FF), fontSize = 12.sp)
         }
     }
 }
