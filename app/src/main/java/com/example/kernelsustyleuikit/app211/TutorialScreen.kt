@@ -619,6 +619,9 @@ private fun TutorialVideo(
     var player by remember { mutableStateOf<VideoView?>(null) }
     var dragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableFloatStateOf(0f) }
+    // 显示用进度：只在本 View 里滚，别写回会话，否则新 View 还没准备好就把续播位置清零
+    var position by remember { mutableIntStateOf(session.position) }
+    var prepared by remember { mutableStateOf(false) }
 
     // 另一个视频开始播了就把这个停下
     LaunchedEffect(TutorialVideoBus.active) {
@@ -631,8 +634,10 @@ private fun TutorialVideo(
     LaunchedEffect(player, session.playing) {
         while (session.playing) {
             player?.let {
-                session.position = it.currentPosition
-                if (it.duration > 0) duration = it.duration
+                if (prepared) {
+                    position = it.currentPosition
+                    if (it.duration > 0) duration = it.duration
+                }
             }
             delay(250)
         }
@@ -653,7 +658,7 @@ private fun TutorialVideo(
     DisposableEffect(Unit) {
         onDispose {
             // 换 View（进出全屏）或离开页面：把进度交回会话
-            runCatching { player?.let { session.position = it.currentPosition } }
+            if (prepared) runCatching { player?.let { session.position = it.currentPosition } }
             runCatching { player?.stopPlayback() }
             // 进出全屏时播放中：别清 active，否则新 View 一挂上就被自己暂停
             if (TutorialVideoBus.active == item.url && !session.playing) TutorialVideoBus.active = null
@@ -673,10 +678,12 @@ private fun TutorialVideo(
                         // 从会话接着放（全屏/内联切换时）
                         if (session.position > 0) seekTo(session.position)
                         if (session.playing) start()
+                        prepared = true
                     }
                     setOnCompletionListener {
                         session.playing = false
                         session.position = duration
+                        position = duration
                     }
                     setOnErrorListener { _, _, _ ->
                         error = "视频打不开，检查网络后重试"
@@ -711,7 +718,7 @@ private fun TutorialVideo(
                     )
                 }
                 Slider(
-                    value = if (dragging) dragPos else session.position.toFloat(),
+                    value = if (dragging) dragPos else position.toFloat(),
                     valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
                     onValueChange = {
                         dragging = true
@@ -720,13 +727,13 @@ private fun TutorialVideo(
                     onValueChangeFinished = {
                         val to = dragPos.toInt()
                         player?.seekTo(to)
-                        session.position = to
+                        position = to
                         dragging = false
                     },
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
                 Text(
-                    "${fmtTime(if (dragging) dragPos.toInt() else session.position)} / ${fmtTime(duration)}",
+                    "${fmtTime(if (dragging) dragPos.toInt() else position)} / ${fmtTime(duration)}",
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 10.5.sp,
                 )
