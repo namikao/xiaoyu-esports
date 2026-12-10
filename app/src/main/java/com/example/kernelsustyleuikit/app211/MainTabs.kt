@@ -278,8 +278,10 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         // 进入 App 默认弹出最新公告；没有公告时 announce 为 null，不会弹。
         if (a != null) announceOpen = true
         WallpaperStore.load(wallpaperCtx)
-        // 后台配置只拉一次：参数 · 教学入口的链接（读不到就是默认链接）
-        TutorialState.url = Api.config().tutorialUrl
+        // 后台配置只拉一次：参数 · 教学入口的两个链接（读不到就是默认链接）
+        val cfg = Api.config()
+        TutorialState.url = cfg.tutorialUrl
+        TutorialState.mirrorUrl = cfg.tutorialMirrorUrl
     }
 
     val surfaceColor = MaterialTheme.colorScheme.surface

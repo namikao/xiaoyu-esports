@@ -2,7 +2,8 @@ package com.example.kernelsustyleuikit.app211
 
 /**
  * 「破晓参数 · 教学」：整屏内置浏览器。
- * 链接来自后台 /api/v1/config 的 tutorial_url（空串 = 入口隐藏，见 [Api.config]）。
+ * 两个入口：直接看（后台 tutorial_mirror_url 的托管播放页）与网盘（tutorial_url）；
+ * 任一为空就只剩另一个，都为空则入口隐藏（见 [Api.config] 与 StartScreen）。
  * 玻璃顶栏 + 细进度线 + 断网错误页；视频交给 WebChromeClient 全屏；
  * 网盘里的文件走 DownloadManager 落到 Download/小雨电竞。
  */
@@ -30,8 +31,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,7 +53,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,7 +74,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,10 +87,15 @@ import androidx.core.view.WindowInsetsCompat
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
-/** 整屏浮层开关 + 当前链接（由 MainTabs 拉一次后台 config 写入）。 */
+/** 整屏浮层开关 + 两个链接（由 MainTabs 拉一次后台 config 写入）。 */
 object TutorialState {
     var open by mutableStateOf(false)
+
+    /** 网盘链接。 */
     var url by mutableStateOf(AppConfig.DEFAULT_TUTORIAL_URL)
+
+    /** 托管播放页，App 里可直接看。 */
+    var mirrorUrl by mutableStateOf(AppConfig.DEFAULT_TUTORIAL_MIRROR_URL)
 }
 
 private val TutorialBg = Color(0xFF0B1020)
@@ -99,6 +113,8 @@ private fun TutorialPage() {
     val haze = rememberHazeState()
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    // 默认「直接看」；托管页没配就退回网盘
+    var direct by remember { mutableStateOf(TutorialState.mirrorUrl.isNotBlank()) }
     val fullscreen = remember { FullscreenHost(ctx) }
 
     val web = remember {
@@ -168,8 +184,24 @@ private fun TutorialPage() {
             setDownloadListener { url, ua, disposition, mime, _ ->
                 startDownload(ctx, url, ua, disposition, mime)
             }
-            loadUrl(TutorialState.url)
+            loadUrl(if (direct) TutorialState.mirrorUrl else TutorialState.url)
         }
+    }
+
+    // 切入口：直接换页；两个来源之间不留历史，返回键不会串回另一个入口
+    fun showSource(toDirect: Boolean) {
+        if (toDirect == direct) return
+        direct = toDirect
+        error = null
+        progress = 0
+        web.loadUrl(if (toDirect) TutorialState.mirrorUrl else TutorialState.url)
+    }
+
+    // 停在入口页时返回键关浮层（否则会退回另一个来源），页内翻过才用网页历史
+    fun backOnce() {
+        val entry = (if (direct) TutorialState.mirrorUrl else TutorialState.url).substringBefore('?')
+        val atEntry = entry.isNotBlank() && web.url?.startsWith(entry) == true
+        if (!atEntry && web.canGoBack()) web.goBack() else TutorialState.open = false
     }
 
     DisposableEffect(Unit) {
@@ -190,6 +222,10 @@ private fun TutorialPage() {
 
     val loading = error == null && progress < 100
 
+    // 顶栏高度量出来，WebView 让到它下面：网页内容不从玻璃底下透，标题不会和页面自己的 h1 打架
+    var barHeight by remember { mutableIntStateOf(0) }
+    val barPadding = with(LocalDensity.current) { barHeight.toDp() }
+
     Box(Modifier.fillMaxSize().background(TutorialBg)) {
         // haze 采样层：WebView 的像素进不了 Compose 图层，玻璃栏模糊的是这层深色底
         Box(Modifier.fillMaxSize().background(TutorialBg).hazeSource(haze))
@@ -198,21 +234,20 @@ private fun TutorialPage() {
             factory = { web },
             modifier = Modifier
                 .fillMaxSize()
+                .padding(top = barPadding)
                 .graphicsLayer { alpha = if (error == null) 1f else 0f },
         )
 
         TutorialTopBar(
             haze = haze,
             progress = progress,
-            onBack = {
-                if (web.canGoBack()) {
-                    web.goBack()
-                } else {
-                    TutorialState.open = false
-                }
-            },
+            direct = if (TutorialState.url.isNotBlank() && TutorialState.mirrorUrl.isNotBlank()) direct else null,
+            onSource = { showSource(it) },
+            onBack = { backOnce() },
             onReload = { error = null; web.reload() },
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { barHeight = it.height },
         )
 
         if (loading) {
@@ -294,6 +329,8 @@ private fun TutorialPage() {
 private fun TutorialTopBar(
     haze: HazeState,
     progress: Int,
+    direct: Boolean?,
+    onSource: (Boolean) -> Unit,
     onBack: () -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
@@ -303,7 +340,8 @@ private fun TutorialTopBar(
         state = haze,
         modifier = modifier.fillMaxWidth().liquidEnter(enter, rise = 6.dp),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomEnd = 24.dp, bottomStart = 24.dp),
-        tint = Color.Black.copy(alpha = 0.40f),
+        // 网页不再从栏下穿过，玻璃可以留得透一点
+        tint = Color.Black.copy(alpha = 0.45f),
     ) {
         Column(Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
@@ -329,6 +367,26 @@ private fun TutorialTopBar(
                     )
                 }
                 BarIconButton(Icons.Rounded.Refresh, "刷新", onReload)
+            }
+            if (direct != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SourceChip(
+                        "直接看",
+                        Icons.Rounded.PlayArrow,
+                        selected = direct,
+                        modifier = Modifier.weight(1f),
+                    ) { onSource(true) }
+                    Spacer(Modifier.width(8.dp))
+                    SourceChip(
+                        "网盘",
+                        Icons.Rounded.CloudDownload,
+                        selected = !direct,
+                        modifier = Modifier.weight(1f),
+                    ) { onSource(false) }
+                }
             }
             // 细进度线：占位常驻，加载时才有亮色，顶栏高度不会跳
             Box(Modifier.fillMaxWidth().height(2.dp)) {
@@ -366,8 +424,49 @@ private fun BarIconButton(
     }
 }
 
-/* ---------------- WebView 回调 ---------------- */
+/** 顶栏里的来源切换：选中态是更亮的玻璃底，切换走 spring 过渡。 */
+@Composable
+private fun SourceChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    val bg by animateColorAsState(
+        if (selected) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
+        spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
+        label = "sourceChipBg",
+    )
+    Row(
+        modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, Color.White.copy(alpha = if (selected) 0.26f else 0.10f), shape)
+            .glassClickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = if (selected) 0.95f else 0.6f),
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            label,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
 
+/* ---------------- WebView 回调 ---------------- */
 /** 站内 http(s) 交给 WebView 自己开；blob: 只能提示长按，其它 scheme 丢给系统。 */
 private fun handleTutorialUrl(view: WebView, url: String): Boolean {
     if (url.startsWith("blob:")) {

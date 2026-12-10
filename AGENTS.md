@@ -463,7 +463,7 @@ rm -f /proc/1/root/data/local/tmp/new.apk
 | `GET /api/admin/lottery/logs` | 抽奖记录 |
 | `GET /api/v1/service/inbox`、`POST /api/v1/service/inbox/reply` | 客服本人（被设为客服的账号）的会话与回复 |
 | `GET /api/admin/users`、`POST/DELETE /api/admin/service/agents` | 后台把账号设/撤为客服、排序、在线 |
-| `GET /api/v1/config` | App 配置（`shop_url`、`notice_tip`、`tutorial_url` 等；`tutorial_url` 是破晓参数/教学链接，留空 App 隐藏入口） |
+| `GET /api/v1/config` | App 配置（`shop_url`、`notice_tip`、`tutorial_url`、`tutorial_mirror_url` 等；破晓教学有两个入口：「直接看」用 `tutorial_mirror_url`（托管播放页 `http://189.105.81.196:8081/tutorial.html`），「网盘」用 `tutorial_url`（小飞机网盘）；任一留空就隐藏对应 chip，都空则 Start 页入口整块隐藏） |
 | `GET /api/v1/version` | App 内置更新：`{version_code, version_name, force, url, notes}`，值来自 `app_config` 的 `apk_*` 键 |
 | `POST /api/admin/smtp` | `{user, pass, host, port}` 配发信 |
 | `POST /api/admin/smtp/test` | `{to}` 测试发信，失败会回真实原因 |
