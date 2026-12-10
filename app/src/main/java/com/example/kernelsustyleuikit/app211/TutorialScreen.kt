@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -192,7 +193,13 @@ private fun TutorialPage() {
     Box(Modifier.fillMaxSize().background(TutorialBg)) {
         // haze 采样层：WebView 的像素进不了 Compose 图层，玻璃栏模糊的是这层深色底
         Box(Modifier.fillMaxSize().background(TutorialBg).hazeSource(haze))
-        AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+        // 出错时把 WebView 藏掉，免得系统错误页从玻璃卡后面露出来
+        AndroidView(
+            factory = { web },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (error == null) 1f else 0f },
+        )
 
         TutorialTopBar(
             haze = haze,
