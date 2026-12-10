@@ -179,6 +179,8 @@ DEFAULT_CONFIG = {
     "notice_tip": "",
     # 破晓参数/教学：App 用内置浏览器打开；空字符串表示隐藏入口。
     "tutorial_url": "https://share.feijipan.com/s/gUy7qCeY",
+    # 可直接播放的托管教学页（App 里「直接看」用这个）。
+    "tutorial_mirror_url": "http://189.105.81.196:8081/tutorial.html",
 }
 
 

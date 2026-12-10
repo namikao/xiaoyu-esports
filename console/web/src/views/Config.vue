@@ -13,16 +13,29 @@
     </div>
 
     <div class="xy-card">
-      <div class="field">
-        <div class="field-label">破晓参数/教学链接</div>
-        <a-input
-          v-model="tutorial"
-          placeholder="https://… 留空则 App 隐藏破晓入口"
-          allow-clear
-        />
-        <p class="hint">
-          App 内「破晓」用内置浏览器打开这个链接（小飞机网盘：参数图 + 教程视频）。留空即隐藏入口。
-        </p>
+      <div class="field-pair">
+        <div class="field">
+          <div class="field-label">直接看 · 托管教学页</div>
+          <a-input
+            v-model="mirror"
+            placeholder="http://… 留空则 App 只显示「网盘」"
+            allow-clear
+          />
+          <p class="hint">
+            App 里「直接看」加载这个页面（免登录，两个视频可直接播）。留空即隐藏该入口。
+          </p>
+        </div>
+        <div class="field">
+          <div class="field-label">网盘链接</div>
+          <a-input
+            v-model="tutorial"
+            placeholder="https://… 留空则 App 只显示「直接看」"
+            allow-clear
+          />
+          <p class="hint">
+            App 里「网盘」用内置浏览器打开（小飞机网盘：参数图 + 教程视频）。两个都留空即隐藏破晓入口。
+          </p>
+        </div>
       </div>
     </div>
 
@@ -46,6 +59,7 @@ import { api } from '../api'
 
 const rows = ref([])
 const tutorial = ref('')
+const mirror = ref('')
 const loading = ref(false)
 const saving = ref(false)
 
@@ -54,8 +68,9 @@ async function load() {
   try {
     const kv = await api('/api/admin/config')
     tutorial.value = (kv && kv.tutorial_url) || ''
+    mirror.value = (kv && kv.tutorial_mirror_url) || ''
     rows.value = Object.entries(kv || {})
-      .filter(([k]) => k !== 'tutorial_url')
+      .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url')
       .map(([k, v]) => ({ k, v: String(v) }))
   } catch (e) {
     Message.error(e.message)
@@ -69,7 +84,10 @@ function addRow() {
 }
 
 async function save() {
-  const items = { tutorial_url: tutorial.value.trim() }
+  const items = {
+    tutorial_url: tutorial.value.trim(),
+    tutorial_mirror_url: mirror.value.trim(),
+  }
   for (const r of rows.value) {
     if (r.k.trim()) items[r.k.trim()] = r.v
   }
@@ -111,6 +129,15 @@ onMounted(load)
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.field-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.field-pair .field {
+  flex: 1 1 260px;
+  min-width: 0;
 }
 .field-label {
   font-weight: 600;

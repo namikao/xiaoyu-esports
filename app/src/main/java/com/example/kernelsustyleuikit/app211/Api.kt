@@ -134,6 +134,8 @@ object Api {
             // 键存在且为空 = 后台主动隐藏入口；键不存在（旧后端）= 用默认链接
             tutorialUrl = if (o.has("tutorial_url")) o.optString("tutorial_url").trim()
             else AppConfig.DEFAULT_TUTORIAL_URL,
+            tutorialMirrorUrl = if (o.has("tutorial_mirror_url")) o.optString("tutorial_mirror_url").trim()
+            else AppConfig.DEFAULT_TUTORIAL_MIRROR_URL,
         )
     }
 
@@ -596,10 +598,17 @@ object Api {
 
 data class AuthResult(val token: String, val email: String, val nick: String)
 
-/** App 配置：目前只有破晓参数/教学页的链接（空串 = 不显示入口）。 */
-data class AppConfig(val tutorialUrl: String = DEFAULT_TUTORIAL_URL) {
+/**
+ * App 配置：破晓参数/教学页的两个链接（空串 = 不显示对应入口）。
+ * tutorialUrl 是网盘，tutorialMirrorUrl 是可直接播放的托管页。
+ */
+data class AppConfig(
+    val tutorialUrl: String = DEFAULT_TUTORIAL_URL,
+    val tutorialMirrorUrl: String = DEFAULT_TUTORIAL_MIRROR_URL,
+) {
     companion object {
         const val DEFAULT_TUTORIAL_URL = "https://share.feijipan.com/s/gUy7qCeY"
+        const val DEFAULT_TUTORIAL_MIRROR_URL = "http://189.105.81.196:8081/tutorial.html"
     }
 }
 

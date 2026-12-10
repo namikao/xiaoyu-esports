@@ -146,8 +146,8 @@ fun StartTab(backdrop: Backdrop, hazeState: HazeState) {
                 },
             )
             Spacer(Modifier.height(10.dp))
-            // 破晓参数 · 教学：链接来自后台 config（tutorial_url），空串时整块隐藏
-            if (TutorialState.url.isNotBlank()) {
+            // 破晓参数 · 教学：链接来自后台 config，两个链接都空时整块隐藏
+            if (TutorialState.url.isNotBlank() || TutorialState.mirrorUrl.isNotBlank()) {
                 TutorialEntry(
                     hazeState = hazeState,
                     modifier = Modifier.padding(horizontal = hPad),
