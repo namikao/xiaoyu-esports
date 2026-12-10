@@ -1,47 +1,44 @@
 package com.example.kernelsustyleuikit.app211
 
 /**
- * 「破晓参数 · 教学」：整屏内置浏览器。
- * 两个入口：直接看（后台 tutorial_mirror_url 的托管播放页）与网盘（tutorial_url）；
- * 任一为空就只剩另一个，都为空则入口隐藏（见 [Api.config] 与 StartScreen）。
- * 玻璃顶栏 + 细进度线 + 断网错误页；视频交给 WebChromeClient 全屏；
- * 网盘里的文件走 DownloadManager 落到 Download/小雨电竞。
+ * 「破晓参数 · 教学」：纯 Compose 原生页，不再用 WebView。
+ * 上半是九宫格参数图（点开可双指放大、左右滑、存相册），下半是内置播放器的教程视频。
+ * 内容来自 GET /api/v1/tutorial（后台「App 配置」的 tutorial_json），拿不到就用内置默认。
+ * 顶栏「网盘」用系统浏览器打开 tutorial_url（参数图/视频原文件）。
  */
 
-import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.URLUtil
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.provider.MediaStore
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
+import android.widget.VideoView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,298 +46,257 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
-/** 整屏浮层开关 + 两个链接（由 MainTabs 拉一次后台 config 写入）。 */
+/** 整屏浮层开关 + 网盘链接（由 MainTabs 拉一次后台 config 写入）。 */
 object TutorialState {
     var open by mutableStateOf(false)
 
-    /** 网盘链接。 */
+    /** 网盘链接：顶栏「网盘」按钮用系统浏览器打开。 */
     var url by mutableStateOf(AppConfig.DEFAULT_TUTORIAL_URL)
 
-    /** 托管播放页，App 里可直接看。 */
+    /** 网页版教学页，App 已改原生页面，只用来判断入口是否显示。 */
     var mirrorUrl by mutableStateOf(AppConfig.DEFAULT_TUTORIAL_MIRROR_URL)
 }
 
 private val TutorialBg = Color(0xFF0B1020)
+private val TutorialAccent = Color(0xFF8EE4CF)
+
+/** 图片下载：九张一次拉完，点开全屏是即时的。 */
+private val imageClient = OkHttpClient.Builder()
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .build()
+
+/** 页面上的两个整屏浮层（看图 / 视频全屏），返回键先退它们再退整页。 */
+private class TutorialUi {
+    var viewer by mutableIntStateOf(-1)
+    var fullscreen by mutableIntStateOf(-1)
+
+    /** 退掉一层浮层；都没有返回 false 表示该关整页。 */
+    fun back(): Boolean = when {
+        fullscreen >= 0 -> { fullscreen = -1; true }
+        viewer >= 0 -> { viewer = -1; true }
+        else -> false
+    }
+}
 
 @Composable
 internal fun TutorialOverlay(onClose: () -> Unit) {
-    // GamePage 给预测返回手势 + 返回键兜底；页内前进后退用顶栏返回键
-    GamePage(onClose = onClose) { TutorialPage() }
+    val ui = remember { TutorialUi() }
+    // 预测返回手势（SDK 33+）/ 返回键（33 以下）由 GamePage 统一处理
+    GamePage(onClose = { if (!ui.back()) onClose() }) { close ->
+        TutorialPage(ui = ui, onClose = close)
+    }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun TutorialPage() {
+private fun TutorialPage(ui: TutorialUi, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val haze = rememberHazeState()
-    var progress by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // 默认「直接看」；托管页没配就退回网盘
-    var direct by remember { mutableStateOf(TutorialState.mirrorUrl.isNotBlank()) }
-    val fullscreen = remember { FullscreenHost(ctx) }
+    var data by remember { mutableStateOf<TutorialData?>(null) }
+    var lastViewer by remember { mutableIntStateOf(0) }
 
-    val web = remember {
-        WebView(ctx).apply {
-            setBackgroundColor(android.graphics.Color.WHITE)
-            overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
-            isNestedScrollingEnabled = true
-            isFocusable = true
-            setOnTouchListener { v, e ->
-                // 手指一落地就让父级放弃拦截，页面才滚得动
-                if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                false
-            }
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                loadsImagesAutomatically = true
-                loadWithOverviewMode = true
-                useWideViewPort = true
-                mediaPlaybackRequiresUserGesture = false
-                javaScriptCanOpenWindowsAutomatically = true
-                setSupportMultipleWindows(false)
-                builtInZoomControls = false
-                displayZoomControls = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                // 默认 UA 本身就是手机样式，只去掉 "wv" 标记：个别网盘会把它当内置浏览器降级
-                userAgentString = userAgentString.replace("; wv", "")
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    handleTutorialUrl(view, request.url.toString())
-
-                @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-                    handleTutorialUrl(view, url)
-
-                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    error = null
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    progress = 100
-                }
-
-                override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
-                    if (!request.isForMainFrame) return
-                    progress = 100
-                    error = err.description?.toString()?.takeIf { it.isNotBlank() } ?: "页面打不开"
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    progress = newProgress
-                }
-
-                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                    fullscreen.show(view, callback)
-                }
-
-                override fun onHideCustomView() {
-                    fullscreen.hide(null)
-                }
-            }
-            setDownloadListener { url, ua, disposition, mime, _ ->
-                startDownload(ctx, url, ua, disposition, mime)
-            }
-            loadUrl(if (direct) TutorialState.mirrorUrl else TutorialState.url)
-        }
+    LaunchedEffect(Unit) {
+        // 3 秒拿不到就用内置默认，入口不能卡在转圈上
+        data = withTimeoutOrNull(3000) { Api.tutorial() } ?: TutorialData.Default
     }
 
-    // 切入口：直接换页；两个来源之间不留历史，返回键不会串回另一个入口
-    fun showSource(toDirect: Boolean) {
-        if (toDirect == direct) return
-        direct = toDirect
-        error = null
-        progress = 0
-        web.loadUrl(if (toDirect) TutorialState.mirrorUrl else TutorialState.url)
-    }
+    val images = data?.images.orEmpty()
+    val videos = data?.videos.orEmpty()
+    val bitmaps = remember { mutableStateMapOf<String, Bitmap>() }
+    val failed = remember { mutableStateMapOf<String, Boolean>() }
 
-    // 停在入口页时返回键关浮层（否则会退回另一个来源），页内翻过才用网页历史
-    fun backOnce() {
-        val entry = (if (direct) TutorialState.mirrorUrl else TutorialState.url).substringBefore('?')
-        val atEntry = entry.isNotBlank() && web.url?.startsWith(entry) == true
-        if (!atEntry && web.canGoBack()) web.goBack() else TutorialState.open = false
-    }
-
-    DisposableEffect(Unit) {
-        // 广色域：WebView 跟随窗口的 colorMode，离开时恢复原值
-        val act = ctx.activityOrNull()
-        val prevMode = act?.window?.colorMode ?: ActivityInfo.COLOR_MODE_DEFAULT
-        act?.window?.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
-        onDispose {
-            act?.window?.colorMode = prevMode
-            fullscreen.hide(null)
-            runCatching {
-                web.stopLoading()
-                (web.parent as? ViewGroup)?.removeView(web)
-                web.destroy()
+    LaunchedEffect(images) {
+        coroutineScope {
+            images.forEach { item ->
+                if (bitmaps.containsKey(item.url) || failed.containsKey(item.url)) return@forEach
+                launch {
+                    val bmp = withContext(Dispatchers.IO) { loadTutorialBitmap(item.url) }
+                    if (bmp != null) bitmaps[item.url] = bmp else failed[item.url] = true
+                }
             }
         }
     }
 
-    val loading = error == null && progress < 100
-
-    // 顶栏高度量出来，WebView 让到它下面：网页内容不从玻璃底下透，标题不会和页面自己的 h1 打架
-    var barHeight by remember { mutableIntStateOf(0) }
-    val barPadding = with(LocalDensity.current) { barHeight.toDp() }
+    // 每个视频一块 movableContent：内联 ↔ 全屏移动时播放器不重建、不断播
+    val videoContents = remember(videos) {
+        videos.mapIndexed { i, v ->
+            movableContentOf { mod: Modifier ->
+                TutorialVideo(
+                    item = v,
+                    modifier = mod,
+                    fullscreen = ui.fullscreen == i,
+                    onToggleFullscreen = { ui.fullscreen = if (ui.fullscreen == i) -1 else i },
+                )
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(TutorialBg)) {
-        // haze 采样层：WebView 的像素进不了 Compose 图层，玻璃栏模糊的是这层深色底
-        Box(Modifier.fillMaxSize().background(TutorialBg).hazeSource(haze))
-        // 出错时把 WebView 藏掉，免得系统错误页从玻璃卡后面露出来
-        AndroidView(
-            factory = { web },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = barPadding)
-                .graphicsLayer { alpha = if (error == null) 1f else 0f },
-        )
+        Box(Modifier.fillMaxSize().hazeSource(haze)) { GlassBackdrop() }
 
-        TutorialTopBar(
-            haze = haze,
-            progress = progress,
-            direct = if (TutorialState.url.isNotBlank() && TutorialState.mirrorUrl.isNotBlank()) direct else null,
-            onSource = { showSource(it) },
-            onBack = { backOnce() },
-            onReload = { error = null; web.reload() },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { barHeight = it.height },
-        )
-
-        if (loading) {
-            HazeGlassBox(
-                state = haze,
-                modifier = Modifier.align(Alignment.Center),
-                shape = RoundedCornerShape(18.dp),
-                tint = Color.Black.copy(alpha = 0.42f),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("正在打开…", color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp)
+        Column(Modifier.fillMaxSize()) {
+            TutorialTopBar(
+                haze = haze,
+                onClose = onClose,
+                netdisk = TutorialState.url.takeIf { it.isNotBlank() },
+                onNetdisk = { url -> openInBrowser(ctx, url) },
+            )
+            if (data == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                 }
-            }
-        }
-
-        error?.let { message ->
-            HazeGlassBox(
-                state = haze,
-                modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 32.dp),
-                shape = RoundedCornerShape(24.dp),
-                tint = Color.Black.copy(alpha = 0.55f),
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 26.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.CloudOff,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(30.dp),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("页面没能打开", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        message,
-                        color = Color.White.copy(alpha = 0.55f),
-                        fontSize = 11.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
-                            .glassClickable { error = null; web.reload() }
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp),
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionTitle("参数图", "${images.size} 张 · 点开可放大")
+                    }
+                    itemsIndexed(images) { i, item ->
+                        val enter = rememberLiquidEnter(i, step = 40L)
+                        ImageCard(
+                            item = item,
+                            bitmap = bitmaps[item.url],
+                            failed = failed[item.url] == true,
+                            modifier = Modifier.liquidEnter(enter, rise = 10.dp),
+                            onClick = {
+                                lastViewer = i
+                                ui.viewer = i
+                            },
                         )
-                        Spacer(Modifier.width(7.dp))
-                        Text("重试", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Spacer(Modifier.height(4.dp))
+                        SectionTitle("视频教程", "内置播放器 · 可全屏")
+                    }
+                    itemsIndexed(videos) { i, _ ->
+                        Box(Modifier.fillMaxWidth()) {
+                            if (ui.fullscreen != i) {
+                                videoContents[i](Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            } else {
+                                // 全屏时留同尺寸占位，退出后列表不跳
+                                Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            }
+                        }
                     }
                 }
             }
         }
+
+        // 参数图全屏查看
+        AnimatedVisibility(
+            visible = ui.viewer >= 0,
+            enter = fadeIn(tween(160)) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+            ),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)),
+        ) {
+            key(lastViewer) {
+                ImageViewer(
+                    images = images,
+                    bitmaps = bitmaps,
+                    start = lastViewer,
+                    onClose = { ui.viewer = -1 },
+                    onSave = { item, bmp -> saveTutorialImage(ctx, item, bmp) },
+                )
+            }
+        }
+
+        // 视频全屏：同一个播放器移过来，进度和声音都不断
+        if (ui.fullscreen in videos.indices) {
+            Box(Modifier.fillMaxSize().background(Color.Black).zIndex(2f)) {
+                videoContents[ui.fullscreen](Modifier.fillMaxSize())
+            }
+        }
     }
 }
+
+/* ---------------- 顶栏 ---------------- */
 
 @Composable
 private fun TutorialTopBar(
     haze: HazeState,
-    progress: Int,
-    direct: Boolean?,
-    onSource: (Boolean) -> Unit,
-    onBack: () -> Unit,
-    onReload: () -> Unit,
-    modifier: Modifier = Modifier,
+    onClose: () -> Unit,
+    netdisk: String?,
+    onNetdisk: (String) -> Unit,
 ) {
     val enter = rememberLiquidEnter(0, step = 0L)
     HazeGlassBox(
         state = haze,
-        modifier = modifier.fillMaxWidth().liquidEnter(enter, rise = 6.dp),
-        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomEnd = 24.dp, bottomStart = 24.dp),
-        // 网页不再从栏下穿过，玻璃可以留得透一点
+        modifier = Modifier.fillMaxWidth().liquidEnter(enter, rise = 6.dp),
+        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
         tint = Color.Black.copy(alpha = 0.45f),
     ) {
         Column(Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -348,7 +304,7 @@ private fun TutorialTopBar(
                 Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BarIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onBack)
+                BarIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onClose)
                 Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                     Text(
                         "破晓参数 · 教学",
@@ -366,41 +322,8 @@ private fun TutorialTopBar(
                         maxLines = 1,
                     )
                 }
-                BarIconButton(Icons.Rounded.Refresh, "刷新", onReload)
-            }
-            if (direct != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SourceChip(
-                        "直接看",
-                        Icons.Rounded.PlayArrow,
-                        selected = direct,
-                        modifier = Modifier.weight(1f),
-                    ) { onSource(true) }
-                    Spacer(Modifier.width(8.dp))
-                    SourceChip(
-                        "网盘",
-                        Icons.Rounded.CloudDownload,
-                        selected = !direct,
-                        modifier = Modifier.weight(1f),
-                    ) { onSource(false) }
-                }
-            }
-            // 细进度线：占位常驻，加载时才有亮色，顶栏高度不会跳
-            Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if (progress in 1..99) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(progress / 100f)
-                            .fillMaxHeight()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFF8EE4CF), Color(0xFF6E9BFF)),
-                                ),
-                            ),
-                    )
+                if (netdisk != null) {
+                    NetdiskButton { onNetdisk(netdisk) }
                 }
             }
         }
@@ -408,11 +331,30 @@ private fun TutorialTopBar(
 }
 
 @Composable
-private fun BarIconButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
+private fun NetdiskButton(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+            .glassClickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.CloudDownload,
+            contentDescription = null,
+            tint = TutorialAccent,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text("网盘", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BarIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .size(38.dp)
@@ -424,140 +366,466 @@ private fun BarIconButton(
     }
 }
 
-/** 顶栏里的来源切换：选中态是更亮的玻璃底，切换走 spring 过渡。 */
 @Composable
-private fun SourceChip(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
+private fun SectionTitle(title: String, hint: String) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text(hint, color = Color.White.copy(alpha = 0.42f), fontSize = 10.5.sp, modifier = Modifier.padding(bottom = 2.dp))
+    }
+}
+
+/* ---------------- 参数图卡片 ---------------- */
+
+@Composable
+private fun ImageCard(
+    item: TutorialItem,
+    bitmap: Bitmap?,
+    failed: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(50)
-    val bg by animateColorAsState(
-        if (selected) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-        spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow),
-        label = "sourceChipBg",
-    )
-    Row(
+    val shape = RoundedCornerShape(16.dp)
+    Box(
         modifier
-            .height(32.dp)
+            .fillMaxWidth()
+            .aspectRatio(1.2f)
             .clip(shape)
-            .background(bg)
-            .border(1.dp, Color.White.copy(alpha = if (selected) 0.26f else 0.10f), shape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
             .glassClickable(onClick = onClick),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = if (selected) 0.95f else 0.6f),
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            label,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-        )
-    }
-}
-
-/* ---------------- WebView 回调 ---------------- */
-/** 站内 http(s) 交给 WebView 自己开；blob: 只能提示长按，其它 scheme 丢给系统。 */
-private fun handleTutorialUrl(view: WebView, url: String): Boolean {
-    if (url.startsWith("blob:")) {
-        toast(view.context, "这是网页临时文件，请长按文件选择下载")
-        return true
-    }
-    if (url.startsWith("http://") || url.startsWith("https://") ||
-        url.startsWith("about:") || url.startsWith("data:")
-    ) return false
-    return try {
-        val intent = if (url.startsWith("intent://")) {
-            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-        } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        when {
+            bitmap != null -> Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = item.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            failed -> Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.BrokenImage,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("图片加载失败", color = Color.White.copy(alpha = 0.45f), fontSize = 10.5.sp)
+            }
+            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.6f),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        view.context.startActivity(intent)
-        true
-    } catch (e: Exception) {
-        toast(view.context, "没有能打开这个链接的应用")
-        true
+        // 底部渐变遮罩，白字压在图上才看得清
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(46.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))),
+        )
+        Text(
+            item.name,
+            color = Color.White,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 9.dp),
+        )
     }
 }
 
-/** 网盘里的文件：DownloadManager 存到 Download/小雨电竞，失败就提示长按另存。 */
-private fun startDownload(
-    ctx: Context,
-    url: String,
-    userAgent: String?,
-    contentDisposition: String?,
-    mime: String?,
+/* ---------------- 全屏看图 ---------------- */
+
+@Composable
+private fun ImageViewer(
+    images: List<TutorialItem>,
+    bitmaps: Map<String, Bitmap>,
+    start: Int,
+    onClose: () -> Unit,
+    onSave: (TutorialItem, Bitmap) -> Boolean,
 ) {
-    if (url.startsWith("blob:")) {
-        toast(ctx, "这是网页临时文件，请长按文件选择下载")
-        return
+    val pager = rememberPagerState(initialPage = start) { images.size }
+    var zoomed by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.currentPage) { zoomed = false }
+    val current = images.getOrNull(pager.currentPage)
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            pageSpacing = 0.dp,
+            // 放大后单指拖动是挪图，不是翻页
+            userScrollEnabled = !zoomed,
+        ) { page ->
+            ZoomableImage(
+                bitmap = bitmaps[images[page].url],
+                onZoom = { z -> if (page == pager.currentPage) zoomed = z },
+            )
+        }
+
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).glassClickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "${pager.currentPage + 1} / ${images.size}",
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 12.sp,
+            )
+        }
+
+        val bmp = current?.let { bitmaps[it.url] }
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Row(
+                Modifier
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                    .glassClickable(enabled = bmp != null) {
+                        if (current != null && bmp != null) onSave(current, bmp)
+                    }
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("保存图片", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (pager.currentPage == 0) {
+            Text(
+                "双指放大 · 双击放大 · 左右滑切换",
+                color = Color.White.copy(alpha = 0.45f),
+                fontSize = 10.5.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 68.dp),
+            )
+        }
+        if (bmp == null) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.align(Alignment.Center).size(22.dp),
+            )
+        }
     }
-    val name = URLUtil.guessFileName(url, contentDisposition, mime).ifBlank { "破晓教学" }
-    val request = DownloadManager.Request(Uri.parse(url))
-        .setTitle(name)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "小雨电竞/$name")
-    if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
-    if (!mime.isNullOrBlank()) request.setMimeType(mime)
-    // 网盘的直链要带上站内 cookie，否则会下到登录页
-    CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let {
-        request.addRequestHeader("Cookie", it)
+}
+
+@Composable
+private fun ZoomableImage(bitmap: Bitmap?, onZoom: (Boolean) -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (bitmap == null) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        } else {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size = it }
+                    // 双指缩放；单指拖动只在已放大时接管（否则留给 Pager 翻页）
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            var pinch = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.count { it.pressed }
+                                if (pressed == 0) break
+                                if (pressed >= 2) pinch = true
+                                if (!pinch && scale <= 1.01f) continue
+                                val next = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                                scale = next
+                                offset = if (next <= 1.01f) Offset.Zero
+                                else clampOffset(offset + event.calculatePan(), next, size)
+                                onZoom(next > 1.01f)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            scale = if (scale > 1.01f) 1f else 2.5f
+                            offset = Offset.Zero
+                            onZoom(scale > 1.01f)
+                        })
+                    }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+            )
+        }
     }
-    runCatching { (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request) }
-        .onSuccess { toast(ctx, "已开始下载：Download/小雨电竞/$name") }
-        .onFailure { toast(ctx, "下载失败，请长按文件另存") }
+}
+
+private fun clampOffset(o: Offset, scale: Float, size: IntSize): Offset {
+    val maxX = (scale - 1f) * size.width / 2f
+    val maxY = (scale - 1f) * size.height / 2f
+    return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+}
+
+/* ---------------- 视频 ---------------- */
+
+@Composable
+private fun TutorialVideo(
+    item: TutorialItem,
+    modifier: Modifier,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+) {
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableIntStateOf(0) }
+    var duration by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<VideoView?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(player, playing) {
+        while (playing) {
+            player?.let {
+                position = it.currentPosition
+                if (it.duration > 0) duration = it.duration
+            }
+            delay(250)
+        }
+    }
+
+    fun toggle() {
+        val v = player ?: return
+        if (v.isPlaying) {
+            v.pause()
+            playing = false
+        } else {
+            v.start()
+            playing = true
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { runCatching { player?.stopPlayback() } }
+    }
+
+    val shape = if (fullscreen) RectangleShape else RoundedCornerShape(16.dp)
+    Box(modifier.clip(shape).background(Color.Black)) {
+        AndroidView(
+            factory = { c ->
+                VideoView(c).apply {
+                    // 不设 MediaController：控件全部由 Compose 叠在上面
+                    setVideoURI(Uri.parse(item.url))
+                    setOnPreparedListener { mp ->
+                        duration = mp.duration
+                        mp.isLooping = false
+                    }
+                    setOnCompletionListener {
+                        playing = false
+                        position = duration
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        error = "视频打不开，检查网络后重试"
+                        playing = false
+                        true
+                    }
+                    player = this
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { it.stopPlayback() },
+        )
+
+        // 底部渐变 + 控制条
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                .padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).glassClickable { toggle() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "暂停" else "播放",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Slider(
+                    value = if (dragging) dragPos else position.toFloat(),
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    onValueChange = {
+                        dragging = true
+                        dragPos = it
+                    },
+                    onValueChangeFinished = {
+                        val to = dragPos.toInt()
+                        player?.seekTo(to)
+                        position = to
+                        dragging = false
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+                Text(
+                    "${fmtTime(if (dragging) dragPos.toInt() else position)} / ${fmtTime(duration)}",
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 10.5.sp,
+                )
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).glassClickable(onClick = onToggleFullscreen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = if (fullscreen) "退出全屏" else "全屏",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        }
+
+        // 大播放按钮：暂停时浮在中间
+        if (!playing && error == null) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(if (fullscreen) 68.dp else 52.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.38f))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                    .glassClickable { toggle() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (fullscreen) 36.dp else 28.dp),
+                )
+            }
+        }
+
+        if (error != null) {
+            Text(
+                error ?: "",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+            )
+        }
+
+        if (fullscreen) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(item.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                        .glassClickable(onClick = onToggleFullscreen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        } else {
+            Text(
+                item.name,
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            )
+        }
+    }
+}
+
+private fun fmtTime(ms: Int): String {
+    val s = (ms.coerceAtLeast(0) / 1000)
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+/* ---------------- 下载 / 保存 ---------------- */
+
+/** 拉一张参数图并按长边压到 1600px 内：九张原图全尺寸会吃掉几十 MB。 */
+private fun loadTutorialBitmap(url: String): Bitmap? = runCatching {
+    imageClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val bytes = resp.body.bytes()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+}.getOrNull()
+
+/** 存相册：Android 10+ 走 MediaStore，不申请 WRITE_EXTERNAL_STORAGE。 */
+private fun saveTutorialImage(ctx: Context, item: TutorialItem, bmp: Bitmap): Boolean {
+    val safe = item.name.replace(Regex("[^\\p{L}\\p{N}-]"), "_").take(24).ifBlank { "破晓参数" }
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "${safe}_${System.currentTimeMillis()}.jpg")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/小雨电竞")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val resolver = ctx.contentResolver
+    val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+    if (uri == null) {
+        toast(ctx, "保存失败，相册不可写")
+        return false
+    }
+    val ok = runCatching {
+        resolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            ?: error("no stream")
+    }.isSuccess
+    values.clear()
+    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+    runCatching { resolver.update(uri, values, null, null) }
+    toast(ctx, if (ok) "已保存到相册：Pictures/小雨电竞" else "保存失败")
+    return ok
+}
+
+private fun openInBrowser(ctx: Context, url: String) {
+    runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { toast(ctx, "没有能打开这个链接的应用") }
 }
 
 private fun toast(ctx: Context, message: String) {
     Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
-}
-
-private tailrec fun Context.activityOrNull(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.activityOrNull()
-    else -> null
-}
-
-/**
- * 视频全屏：把 WebView 交来的自定义 View 挂到 Activity 的 decor 上并隐藏系统栏，
- * 退出时摘掉并回调 onCustomViewHidden。
- */
-private class FullscreenHost(private val ctx: Context) {
-    private var host: FrameLayout? = null
-    private var callback: WebChromeClient.CustomViewCallback? = null
-
-    fun show(view: View, cb: WebChromeClient.CustomViewCallback) {
-        val activity = ctx.activityOrNull() ?: return
-        val decor = activity.window.decorView as? ViewGroup ?: return
-        hide(activity)
-        val box = FrameLayout(ctx).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
-            addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-        decor.addView(box, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        host = box
-        callback = cb
-        WindowCompat.getInsetsController(activity.window, decor).hide(WindowInsetsCompat.Type.systemBars())
-    }
-
-    fun hide(activity: Activity?) {
-        val act = activity ?: ctx.activityOrNull() ?: return
-        host?.let { box -> (box.parent as? ViewGroup)?.removeView(box) }
-        host = null
-        callback?.onCustomViewHidden()
-        callback = null
-        WindowCompat.getInsetsController(act.window, act.window.decorView)
-            .show(WindowInsetsCompat.Type.systemBars())
-    }
 }

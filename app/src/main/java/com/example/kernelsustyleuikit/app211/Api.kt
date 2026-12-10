@@ -139,8 +139,33 @@ object Api {
         )
     }
 
-    /** 服务器上的最新版本；没配置或解析失败返回 null。 */
-    suspend fun appVersion(): AppVersion? {
+    /**
+     * 破晓参数/教学页内容：9 张参数图 + 2 个视频。
+     * 接口拿不到、解析失败或列表为空都用内置默认，页面不会白屏。
+     */
+    suspend fun tutorial(): TutorialData {
+        val text = runCatching { exec(get("/api/v1/tutorial", null)) }.getOrNull()
+        return runCatching {
+            val o = JSONObject(text ?: "")
+            TutorialData(
+                images = parseTutorialItems(o.optJSONArray("images")),
+                videos = parseTutorialItems(o.optJSONArray("videos")),
+            )
+        }.getOrNull()?.takeIf { it.images.isNotEmpty() || it.videos.isNotEmpty() }
+            ?: TutorialData.Default
+    }
+
+    private fun parseTutorialItems(arr: JSONArray?): List<TutorialItem> =
+        (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+            arr?.optJSONObject(i)?.let { o ->
+                val url = o.optString("url").trim()
+                url.takeIf { it.isNotBlank() }?.let {
+                    TutorialItem(name = o.optString("name").trim().ifBlank { "破晓教学" }, url = it)
+                }
+            }
+        }
+
+    /** 服务器上的最新版本；没配置或解析失败返回 null。 */    suspend fun appVersion(): AppVersion? {
         val text = runCatching { exec(get("/api/v1/version", null)) }.getOrNull() ?: return null
         return runCatching {
             val o = JSONObject(text)
@@ -599,8 +624,9 @@ object Api {
 data class AuthResult(val token: String, val email: String, val nick: String)
 
 /**
- * App 配置：破晓参数/教学页的两个链接（空串 = 不显示对应入口）。
- * tutorialUrl 是网盘，tutorialMirrorUrl 是可直接播放的托管页。
+ * App 配置：破晓参数/教学页的链接。
+ * tutorialUrl 是网盘（App 顶部「网盘」按钮，系统浏览器打开）；
+ * tutorialMirrorUrl 是网页版教学页，仅浏览器兜底，App 已改原生页面不再加载。
  */
 data class AppConfig(
     val tutorialUrl: String = DEFAULT_TUTORIAL_URL,
@@ -609,6 +635,39 @@ data class AppConfig(
     companion object {
         const val DEFAULT_TUTORIAL_URL = "https://share.feijipan.com/s/gUy7qCeY"
         const val DEFAULT_TUTORIAL_MIRROR_URL = "http://189.105.81.196:8081/tutorial.html"
+    }
+}
+
+/** 破晓教学内容里的一条（参数图或视频）。 */
+data class TutorialItem(val name: String, val url: String)
+
+/**
+ * 破晓参数/教学页内容。Default 与后端 db.DefaultTutorialJSON 一致，断网时也能看。
+ */
+data class TutorialData(
+    val images: List<TutorialItem> = emptyList(),
+    val videos: List<TutorialItem> = emptyList(),
+) {
+    companion object {
+        private const val CDN = "https://11123.cn-nb2.rains3.com/xiaoyu/media/tutorial"
+
+        val Default = TutorialData(
+            images = listOf(
+                TutorialItem("点吐 · 合球延迟", "$CDN/img/diantu-delay.jpg"),
+                TutorialItem("交旋", "$CDN/img/jiaoxuan.webp"),
+                TutorialItem("旋转", "$CDN/img/xuanzhuan.jpg"),
+                TutorialItem("蛇手", "$CDN/img/sheshou.jpg"),
+                TutorialItem("全局锁", "$CDN/img/quanju-lock.jpg"),
+                TutorialItem("锁球", "$CDN/img/suoqiu.jpg"),
+                TutorialItem("指挥端的双端", "$CDN/img/zhihui-dual.jpg"),
+                TutorialItem("辅助端的双端", "$CDN/img/fuzhu-dual.jpg"),
+                TutorialItem("外包", "$CDN/img/waibao.jpg"),
+            ),
+            videos = listOf(
+                TutorialItem("破晓教程", "$CDN/poxiao-tutorial.mp4"),
+                TutorialItem("脚本使用教程", "$CDN/script-tutorial.mp4"),
+            ),
+        )
     }
 }
 
