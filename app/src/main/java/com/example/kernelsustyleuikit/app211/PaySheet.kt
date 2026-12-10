@@ -22,11 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,14 +51,11 @@ internal fun PaySheet(
     val ticketOk = tickets >= cost
     val pointOk = points >= needPoints
 
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val pop = glassPopProgress(shown)
-
+    // 不做入场动画：曾出现 alpha 卡在 0、弹层看不见却照样吃掉点击，宁可直出
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f * pop))
+            .background(Color.Black.copy(alpha = 0.6f))
             .clickable { onDismiss() },
         contentAlignment = Alignment.Center,
     ) {
@@ -72,7 +64,6 @@ internal fun PaySheet(
             modifier = Modifier
                 .padding(24.dp)
                 .widthIn(max = 380.dp)
-                .glassPop(pop)
                 .clickable { },
             style = LiquidGlassStyle.Panel,
             radius = 26.dp,
