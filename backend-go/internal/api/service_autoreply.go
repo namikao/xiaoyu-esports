@@ -11,10 +11,7 @@ import (
 
 // 客服自动回复：客服离线（或久未回复）时回一条后台可配的提示。
 // 配置在 app_config，控制台「App 配置」页可改；键缺失时才用这里的默认值。
-const (
-	svcAutoReplyDefaultText = "如果有急事的话，先进售后群"
-	svcAutoReplyDedupSec    = 6 * 3600 // 同会话 6 小时内只自动回一次
-)
+const svcAutoReplyDefaultText = "如果有急事的话，先进售后群"
 
 type svcAutoReplyCfg struct {
 	Enabled     bool
@@ -57,7 +54,10 @@ func svcCfgOn(v string, def bool) bool {
 }
 
 // svcAutoReply 在会话最后一条消息是用户发的、且已过去 minAge 时写一条自动回复。
-// 返回是否真的写了（6 小时去重、客服已经回过、后台已关都返回 false）。
+// 返回是否真的写了（客服已经回过、这条用户消息已回过、后台已关都返回 false）。
+//
+// 判重以用户消息为准：auto_replied_at 记录上一条被自动回复的用户消息时间，
+// 只有更晚的用户消息才会再回一次，所以用户每发一批新消息都能拿到一条回复。
 func (s *Server) svcAutoReply(threadID int64, cfg svcAutoReplyCfg, minAge time.Duration) bool {
 	if !cfg.Enabled || cfg.Text == "" {
 		return false
@@ -76,7 +76,6 @@ func (s *Server) svcAutoReply(threadID int64, cfg svcAutoReplyCfg, minAge time.D
 		}
 		return false
 	}
-	now := time.Now().Unix()
 	// 客服已经回复过（最后一条不是用户消息）就不自动回，避免抢话。
 	var sender, created string
 	if err := tx.QueryRow(
@@ -94,7 +93,8 @@ func (s *Server) svcAutoReply(threadID int64, cfg svcAutoReplyCfg, minAge time.D
 	if err != nil || time.Since(sent) < minAge {
 		return false
 	}
-	if lastAt > 0 && now-lastAt < svcAutoReplyDedupSec {
+	// 这条用户消息已经回过了：等用户再发更新的消息。
+	if lastAt > 0 && lastAt >= sent.Unix() {
 		return false
 	}
 
@@ -105,7 +105,7 @@ func (s *Server) svcAutoReply(threadID int64, cfg svcAutoReplyCfg, minAge time.D
 	}
 	if _, err := tx.Exec(
 		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=?, auto_replied_at=? WHERE id=?`,
-		svcTrunc(cfg.Text, 80), t, now, threadID,
+		svcTrunc(cfg.Text, 80), t, sent.Unix(), threadID,
 	); err != nil {
 		log.Printf("[auto-reply] thread %d: %v", threadID, err)
 		return false
@@ -117,12 +117,12 @@ func (s *Server) svcAutoReply(threadID int64, cfg svcAutoReplyCfg, minAge time.D
 	return true
 }
 
-// serviceAutoReplyLoop 每 30 秒扫一次：有用户消息躺着超过 delay 且客服没回，就自动回一条。
+// serviceAutoReplyLoop 每 5 秒扫一次：有用户消息躺着超过 delay 且客服没回，就自动回一条。
 func (s *Server) serviceAutoReplyLoop() {
 	time.Sleep(20 * time.Second) // 等建表和启动完成
 	for {
 		s.serviceAutoReplyOnce()
-		time.Sleep(30 * time.Second)
+		time.Sleep(5 * time.Second)
 	}
 }
 
@@ -135,7 +135,7 @@ func (s *Server) serviceAutoReplyOnce() {
 	// created_at 是固定格式的本地时间，字符串比较即时间先后。
 	cutoff := time.Now().Add(-cfg.Delay).Format("2006-01-02 15:04:05")
 	rows, err := s.Store.DB.Query(
-		`SELECT t.id FROM service_threads t
+		`SELECT t.id, t.auto_replied_at, m.created_at FROM service_threads t
 		 JOIN service_messages m ON m.id = (SELECT MAX(id) FROM service_messages WHERE thread_id = t.id)
 		 WHERE m.sender = 'user' AND m.created_at <= ?`, cutoff,
 	)
@@ -145,10 +145,19 @@ func (s *Server) serviceAutoReplyOnce() {
 	}
 	var ids []int64
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		var (
+			id     int64
+			lastAt int64
+			at     string
+		)
+		if rows.Scan(&id, &lastAt, &at) != nil {
+			continue
 		}
+		// 这条用户消息已经回过：别每 5 秒为它开一次写事务。
+		if sent, err := time.ParseInLocation("2006-01-02 15:04:05", at, cnTZ); err == nil && lastAt >= sent.Unix() {
+			continue
+		}
+		ids = append(ids, id)
 	}
 	rows.Close()
 	for _, id := range ids {

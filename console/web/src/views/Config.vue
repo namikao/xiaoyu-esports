@@ -84,7 +84,7 @@
         <div class="field">
           <div class="field-label">多久没回自动回复（分钟）</div>
           <a-input-number v-model="autoReply.delayMin" :min="0" :max="1440" :precision="0" style="width: 100%" />
-          <p class="hint">0 = 下一轮扫描（约 30 秒）就回；默认 5 分钟。</p>
+          <p class="hint">0 = 下一轮扫描（约 5 秒）就回；默认 5 分钟。</p>
         </div>
       </div>
       <div class="field">
@@ -94,7 +94,7 @@
           :auto-size="{ minRows: 2, maxRows: 5 }"
           placeholder="如果有急事的话，先进售后群"
         />
-        <p class="hint">留空用默认文案「如果有急事的话，先进售后群」；同会话 6 小时内只回一次。</p>
+        <p class="hint">留空用默认文案「如果有急事的话，先进售后群」；客服没回时，用户每发新消息都会回一条。</p>
       </div>
     </div>
 
