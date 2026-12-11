@@ -677,6 +677,11 @@ internal fun GlassBackdrop(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(13000, easing = LinearEasing), RepeatMode.Reverse),
         label = "driftY",
     )
+    // 固定种子，重组不重排；三层值 = x/y 比例 + 亮度权重
+    val stars = remember {
+        val rnd = kotlin.random.Random(211)
+        List(54) { Triple(rnd.nextFloat(), rnd.nextFloat(), 0.35f + rnd.nextFloat() * 0.65f) }
+    }
     Box(
         modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF0B1020))),
@@ -693,9 +698,42 @@ internal fun GlassBackdrop(modifier: Modifier = Modifier) {
                     }
                 },
         ) {
-            drawGlow(Color(0xFF7C5CFF), 0.18f, 0.10f, 0.08f, 0.85f)
-            drawGlow(Color(0xFF2FD8FF), 0.12f, 0.98f, 0.42f, 0.62f)
-            drawGlow(Color(0xFFFFB547), 0.08f, 0.42f, 1.02f, 0.72f)
+            // 斜向极光带：给纯深蓝底加一层冷色体积感
+            drawRect(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF5B3FD6).copy(alpha = 0.16f),
+                        Color.Transparent,
+                        Color(0xFF1E9BD6).copy(alpha = 0.12f),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height * 0.9f),
+                ),
+            )
+            drawGlow(Color(0xFF7C5CFF), 0.20f, 0.10f, 0.08f, 0.85f)
+            drawGlow(Color(0xFF2FD8FF), 0.14f, 0.98f, 0.42f, 0.62f)
+            drawGlow(Color(0xFFFFB547), 0.10f, 0.42f, 1.02f, 0.72f)
+            // 星点：随机但固定种子，视差只读现有漂移值，不多开动画
+            stars.forEachIndexed { i, (sx, sy, sa) ->
+                val twinkle = 0.55f + 0.45f * ((dx * 1.7f + i * 0.11f) % 1f)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.06f + 0.26f * sa * twinkle),
+                    radius = (0.6f + sa * 1.1f).dp.toPx(),
+                    center = Offset(
+                        size.width * sx + (dx - 0.5f) * size.width * 0.03f,
+                        size.height * sy + (dy - 0.5f) * size.height * 0.02f,
+                    ),
+                )
+            }
+            // 展台方向的暖光 + 四周压暗，把视线压到画面中央
+            drawGlow(Color(0xFFFFC978), 0.12f, 0.5f, 0.96f, 0.6f)
+            drawRect(
+                Brush.radialGradient(
+                    colors = listOf(Color.Transparent, Color(0xFF03050B).copy(alpha = 0.55f)),
+                    center = Offset(size.width * 0.5f, size.height * 0.42f),
+                    radius = size.maxDimension * 0.78f,
+                ),
+            )
         }
     }
 }

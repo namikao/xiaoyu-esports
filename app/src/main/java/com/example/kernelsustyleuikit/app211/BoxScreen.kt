@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -234,6 +236,7 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                             loading = loading,
                             onPick = { openBox(it) },
                         )
+                        BoxWinners(info?.winners.orEmpty())
                         InfoSheet(
                             info = info,
                             loggedIn = session != null,
@@ -484,6 +487,16 @@ private fun Stage(
                 }
                 c.drawRect(0f, h * 0.78f, w, h, foot)
 
+                // 顶部追光：把视线压到盒子上，同时提亮贴图边缘
+                val spot = APaint().apply {
+                    shader = RadialGradient(
+                        w * 0.5f, h * 0.16f, max(w, h) * 0.66f,
+                        intArrayOf(0x30FFE9B8, 0x16FFC978, 0x00000000),
+                        floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, 0f, w, h, spot)
+
                 val geoms = layoutBoxes(slots.size, w, h)
                 if (geoms.isEmpty()) {
                     val tp = APaint(APaint.ANTI_ALIAS_FLAG).apply {
@@ -504,6 +517,16 @@ private fun Stage(
                     val top = row.first().y + s * 0.55f
                     val ph = s * 0.22f
                     val r = max(2f, ph * 0.22f)
+
+                    // 展台地池：每行底下一团暖光，盒子像摆在灯上
+                    val pool = APaint().apply {
+                        shader = RadialGradient(
+                            (left + right) / 2f, top + ph * 1.3f, s * 2.3f,
+                            intArrayOf(0x2AFFD98A, 0x0DFFC978, 0x00000000),
+                            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+                        )
+                    }
+                    c.drawRect(left - s * 0.6f, top - s * 0.2f, right + s * 0.6f, top + ph * 2.8f, pool)
 
                     val shadow = APaint(APaint.ANTI_ALIAS_FLAG).apply { color = 0x1C0A081E }
                     c.drawRoundRect(left, top + ph * 0.55f, right, top + ph * 1.7f, r, r, shadow)
@@ -595,6 +618,84 @@ private fun Stage(
     }
 }
 
+// ------------------------------------------------------------------ 中奖记录
+
+/**
+ * 盲盒页的「刚刚开出」条：金色玻璃 + 呼吸光点 + 3s 轮播一条。
+ * 排在 Stage 与 InfoSheet 之间，属于正常布局，不盖住盒子点击区。
+ */
+@Composable
+private fun BoxWinners(winners: List<Winner>) {
+    if (winners.isEmpty()) return
+    val reduce = rememberReduceMotion()
+    var index by remember(winners) { mutableIntStateOf(0) }
+    LaunchedEffect(winners) {
+        index = 0
+        while (winners.size > 1) {
+            delay(3000)
+            index = (index + 1) % winners.size
+        }
+    }
+    val pulse by rememberInfiniteTransition(label = "boxWinnerPulse").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Reverse),
+        label = "boxWinnerPulse",
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        GameGold.copy(alpha = 0.20f),
+                        Color(0xFF1A1424).copy(alpha = 0.55f),
+                        GameGold.copy(alpha = 0.10f),
+                    ),
+                ),
+            )
+            .border(1.dp, GameGold.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(7.dp)) {
+            drawCircle(GameGold.copy(alpha = if (reduce) 1f else pulse))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("刚刚开出", color = GameGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.width(8.dp))
+        Crossfade(
+            targetState = index.coerceIn(0, winners.lastIndex),
+            animationSpec = tween(380),
+            label = "boxWinner",
+        ) { i ->
+            val w = winners[i]
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    w.nick,
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(0.42f),
+                )
+                Text("抽中 ", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp)
+                Text(
+                    w.prize,
+                    color = GameGold,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(0.58f),
+                )
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ 信息区
 
 @Composable
@@ -613,9 +714,9 @@ private fun InfoSheet(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.30f),
-                    0.5f to Color.Black.copy(alpha = 0.12f),
-                    1f to Color.Transparent,
+                    0f to Color(0xFF05080F).copy(alpha = 0.0f),
+                    0.16f to Color(0xFF05080F).copy(alpha = 0.44f),
+                    1f to Color(0xFF05080F).copy(alpha = 0.62f),
                 ),
             )
             .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
@@ -832,12 +933,36 @@ private fun Dock(
     val unit = info?.pointsPerTicket ?: 1000
     val left = if (info != null) max(0, info.total - info.opened) else 0
     Box(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        // 按钮背后一团蓝光，让固定栏不像一块贴纸
+        Canvas(Modifier.matchParentSize()) {
+            drawRect(
+                Brush.radialGradient(
+                    listOf(BlueA.copy(alpha = 0.30f), Color.Transparent),
+                    center = Offset(size.width / 2f, size.height * 0.85f),
+                    radius = size.width * 0.58f,
+                ),
+            )
+        }
         Row(
             Modifier
                 .fillMaxWidth()
+                .shadow(20.dp, RoundedCornerShape(24.dp), clip = false)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF0B1018).copy(alpha = 0.55f))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF151D2C).copy(alpha = 0.74f),
+                            Color(0xFF080C14).copy(alpha = 0.62f),
+                        ),
+                    ),
+                )
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f)),
+                    ),
+                    RoundedCornerShape(24.dp),
+                )
                 .padding(5.dp),
         ) {
             Row(
@@ -846,7 +971,7 @@ private fun Dock(
                     .height(54.dp)
                     .glassClickable(enabled = !loading) { onClick() }
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.horizontalGradient(listOf(BlueA, BlueB))),
+                    .background(Brush.linearGradient(listOf(Color(0xFF3189FF), BlueA, BlueB))),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.width(20.dp))
