@@ -121,7 +121,23 @@ func autoReplyThreadAt(t *testing.T, s *Server, threadID int64) int64 {
 	return at
 }
 
-func TestServiceAutoReplyOfflineImmediateAndDedup(t *testing.T) {
+// 把会话最后一条用户消息的时间改到 at，模拟消息到达时间，避免测试卡在秒边界上。
+func autoReplyStampLastUser(t *testing.T, s *Server, threadID int64, at time.Time) {
+	t.Helper()
+	var msgID int64
+	if err := s.Store.DB.QueryRow(
+		`SELECT id FROM service_messages WHERE thread_id=? AND sender='user' ORDER BY id DESC LIMIT 1`, threadID,
+	).Scan(&msgID); err != nil {
+		t.Fatalf("last user msg: %v", err)
+	}
+	if _, err := s.Store.DB.Exec(
+		`UPDATE service_messages SET created_at=? WHERE id=?`, at.In(cnTZ).Format("2006-01-02 15:04:05"), msgID,
+	); err != nil {
+		t.Fatalf("stamp last user msg: %v", err)
+	}
+}
+
+func TestServiceAutoReplyOfflineImmediateNoRepeat(t *testing.T) {
 	s, agentID, clientToken := newAutoReplyEnv(t, 0) // 客服从没心跳 → 离线
 
 	threadID := autoReplySend(t, s, clientToken, agentID, "在吗")
@@ -138,10 +154,20 @@ func TestServiceAutoReplyOfflineImmediateAndDedup(t *testing.T) {
 		t.Fatalf("unread_user = %d, want 1", unreadUser)
 	}
 
-	// 6 小时去重：同会话连发不刷屏。
+	// 同一条用户消息不会重复回（客户端重试也算）。
+	if s.svcAutoReply(threadID, s.svcAutoReplyConfig(), 0) {
+		t.Fatal("同一条用户消息被重复自动回复")
+	}
+
+	// 上一条已回、用户又发了更新的消息 → 立即再回一条。
+	if _, err := s.Store.DB.Exec(
+		`UPDATE service_threads SET auto_replied_at=? WHERE id=?`, time.Now().Add(-10*time.Second).Unix(), threadID,
+	); err != nil {
+		t.Fatalf("rewind auto_replied_at: %v", err)
+	}
 	autoReplySend(t, s, clientToken, agentID, "还在吗")
-	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 1 {
-		t.Fatalf("去重失效，自动回复 %d 条", len(msgs))
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 2 {
+		t.Fatalf("新消息应再立即回一条，got %d 条", len(msgs))
 	}
 
 	// 客服真实回复后 auto_replied_at 归零，下一条用户消息可以再触发。
@@ -159,7 +185,7 @@ func TestServiceAutoReplyOfflineImmediateAndDedup(t *testing.T) {
 	}
 
 	autoReplySend(t, s, clientToken, agentID, "人呢")
-	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 2 {
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 3 {
 		t.Fatalf("真实回复后应能再次自动回复，got %d 条", len(msgs))
 	}
 }
@@ -248,5 +274,68 @@ func TestServiceAutoReplyDisabledAndCustomText(t *testing.T) {
 	msgs := autoReplyMsgs(t, s, threadID)
 	if len(msgs) != 1 || msgs[0] != "客服暂时不在，进群找人" {
 		t.Fatalf("自定义文案没生效，got %v", msgs)
+	}
+}
+
+// 核心回归：延迟 0、客服不回时，用户每批新消息都能拿到一条自动回复，
+// 不会被"同会话只回一次"锁死；客服真实回复后仍按新消息回。
+func TestServiceAutoReplyPerNewUserMessage(t *testing.T) {
+	s, agentID, clientToken := newAutoReplyEnv(t, time.Now().Unix()) // 客服在线 → 只走后台扫描
+	autoReplySetConfig(t, s, map[string]string{
+		"service_auto_reply_when_offline": "0",
+		"service_auto_reply_delay_min":    "0",
+	})
+
+	base := time.Now().Add(-time.Minute)
+	threadID := autoReplySend(t, s, clientToken, agentID, "一条")
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 0 {
+		t.Fatalf("在线时不应立即回，got %v", msgs)
+	}
+
+	// 用户连发 3 条（同一批到达）：只应得到 1 条自动回复。
+	autoReplySend(t, s, clientToken, agentID, "二条")
+	autoReplySend(t, s, clientToken, agentID, "三条")
+	autoReplyStampLastUser(t, s, threadID, base)
+	s.serviceAutoReplyOnce()
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 1 {
+		t.Fatalf("连发 3 条应只回 1 条，got %d 条", len(msgs))
+	}
+	if at := autoReplyThreadAt(t, s, threadID); at != base.Unix() {
+		t.Fatalf("auto_replied_at = %d, want 最后一条用户消息 %d", at, base.Unix())
+	}
+	s.serviceAutoReplyOnce()
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 1 {
+		t.Fatalf("同一批消息被重复自动回复，got %d 条", len(msgs))
+	}
+
+	// 过了一会用户再发第 4 条：又是 1 条（共 2 条），不被去重锁死。
+	autoReplySend(t, s, clientToken, agentID, "四条")
+	autoReplyStampLastUser(t, s, threadID, base.Add(30*time.Second))
+	s.serviceAutoReplyOnce()
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 2 {
+		t.Fatalf("新消息应再回 1 条（共 2 条），got %d 条", len(msgs))
+	}
+
+	// 客服真实回复：不重复自动回。
+	agentToken := autoReplyAgentToken(t, s, agentID)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/service/inbox/reply",
+		strings.NewReader(fmt.Sprintf(`{"thread_id":%d,"body":"在的"}`, threadID)))
+	req.Header.Set("Authorization", "Bearer "+agentToken)
+	rec := httptest.NewRecorder()
+	s.serviceInboxReply(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent reply: %d %s", rec.Code, rec.Body.String())
+	}
+	s.serviceAutoReplyOnce()
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 2 {
+		t.Fatalf("客服回复后不应再自动回，got %d 条", len(msgs))
+	}
+
+	// 客服回复后用户再发：仍按新消息回一次（共 3 条）。
+	autoReplySend(t, s, clientToken, agentID, "五条")
+	autoReplyStampLastUser(t, s, threadID, base.Add(60*time.Second))
+	s.serviceAutoReplyOnce()
+	if msgs := autoReplyMsgs(t, s, threadID); len(msgs) != 3 {
+		t.Fatalf("客服回复后新消息应回 1 条（共 3 条），got %d 条", len(msgs))
 	}
 }
