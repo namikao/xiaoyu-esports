@@ -1121,6 +1121,14 @@ private fun Bubble(
                     }
                 }
             }
+            if (!revoked && m.kind == "auto") {
+                Text(
+                    "此段话为AI回复",
+                    color = Color.White.copy(alpha = 0.35f),
+                    fontSize = 9.5.sp,
+                    modifier = Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
+                )
+            }
             if (!revoked) {
                 Row(
                     Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
