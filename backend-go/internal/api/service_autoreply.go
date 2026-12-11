@@ -131,7 +131,14 @@ func (s *Server) serviceAutoReplyOnce() {
 	if !cfg.Enabled {
 		return
 	}
-	rows, err := s.Store.DB.Query(`SELECT id FROM service_threads WHERE unread_agent > 0`)
+	// 只看「最后一条是用户消息」的会话：客服读过（unread_agent=0）但没回也要能触发。
+	// created_at 是固定格式的本地时间，字符串比较即时间先后。
+	cutoff := time.Now().Add(-cfg.Delay).Format("2006-01-02 15:04:05")
+	rows, err := s.Store.DB.Query(
+		`SELECT t.id FROM service_threads t
+		 JOIN service_messages m ON m.id = (SELECT MAX(id) FROM service_messages WHERE thread_id = t.id)
+		 WHERE m.sender = 'user' AND m.created_at <= ?`, cutoff,
+	)
 	if err != nil {
 		log.Printf("[auto-reply] scan: %v", err)
 		return
@@ -145,6 +152,7 @@ func (s *Server) serviceAutoReplyOnce() {
 	}
 	rows.Close()
 	for _, id := range ids {
+		// 扫描到写入之间可能来了新消息，svcAutoReply 会再按实际最后一条复核一次。
 		s.svcAutoReply(id, cfg, cfg.Delay)
 	}
 }
