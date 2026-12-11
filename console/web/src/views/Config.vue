@@ -63,6 +63,42 @@
     </div>
 
     <div class="xy-card">
+      <div class="field">
+        <div class="field-label">客服自动回复</div>
+        <p class="hint">
+          客服离线时立刻回一条；或用户消息放了 N 分钟还没人回时自动回。
+          文案、开关、延迟都能改，客服真实回复后重新计时。
+        </p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <div class="field-label">总开关</div>
+          <a-switch v-model="autoReply.enabled" />
+          <p class="hint">关闭后完全不自动回复。</p>
+        </div>
+        <div class="field">
+          <div class="field-label">客服离线时立即回</div>
+          <a-switch v-model="autoReply.whenOffline" />
+          <p class="hint">客服不在线时，用户一发消息就回。</p>
+        </div>
+        <div class="field">
+          <div class="field-label">多久没回自动回复（分钟）</div>
+          <a-input-number v-model="autoReply.delayMin" :min="0" :max="1440" :precision="0" style="width: 100%" />
+          <p class="hint">0 = 下一轮扫描（约 30 秒）就回；默认 5 分钟。</p>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">自动回复文案</div>
+        <a-textarea
+          v-model="autoReply.text"
+          :auto-size="{ minRows: 2, maxRows: 5 }"
+          placeholder="如果有急事的话，先进售后群"
+        />
+        <p class="hint">留空用默认文案「如果有急事的话，先进售后群」；同会话 6 小时内只回一次。</p>
+      </div>
+    </div>
+
+    <div class="xy-card">
       <a-spin :loading="loading" style="width: 100%">
         <div v-for="(row, i) in rows" :key="i" class="row">
           <a-input v-model="row.k" class="k" placeholder="键，如 shop_url" />
@@ -87,6 +123,14 @@ const tutorialJson = ref('')
 const meta = ref({ version: '', updated_at: '' })
 const loading = ref(false)
 const saving = ref(false)
+const autoReply = ref({ enabled: true, whenOffline: true, delayMin: 5, text: '' })
+
+const AUTO_REPLY_KEYS = [
+  'service_auto_reply_enabled',
+  'service_auto_reply_text',
+  'service_auto_reply_delay_min',
+  'service_auto_reply_when_offline',
+]
 
 async function load() {
   loading.value = true
@@ -95,9 +139,16 @@ async function load() {
     tutorial.value = (kv && kv.tutorial_url) || ''
     mirror.value = (kv && kv.tutorial_mirror_url) || ''
     tutorialJson.value = (kv && kv.tutorial_json) || ''
+    const delay = Number.parseInt((kv && kv.service_auto_reply_delay_min) ?? '', 10)
+    autoReply.value = {
+      enabled: (kv && kv.service_auto_reply_enabled) !== '0',
+      whenOffline: (kv && kv.service_auto_reply_when_offline) !== '0',
+      delayMin: Number.isFinite(delay) ? delay : 5,
+      text: (kv && kv.service_auto_reply_text) || '',
+    }
     meta.value = await api('/api/admin/tutorial').catch(() => ({ version: '', updated_at: '' }))
     rows.value = Object.entries(kv || {})
-      .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url' && k !== 'tutorial_json')
+      .filter(([k]) => k !== 'tutorial_url' && k !== 'tutorial_mirror_url' && k !== 'tutorial_json' && !AUTO_REPLY_KEYS.includes(k))
       .map(([k, v]) => ({ k, v: String(v) }))
   } catch (e) {
     Message.error(e.message)
@@ -115,6 +166,10 @@ async function save() {
     tutorial_url: tutorial.value.trim(),
     tutorial_mirror_url: mirror.value.trim(),
     tutorial_json: tutorialJson.value.trim(),
+    service_auto_reply_enabled: autoReply.value.enabled ? '1' : '0',
+    service_auto_reply_when_offline: autoReply.value.whenOffline ? '1' : '0',
+    service_auto_reply_delay_min: String(autoReply.value.delayMin ?? 5),
+    service_auto_reply_text: autoReply.value.text.trim(),
   }
   for (const r of rows.value) {
     if (r.k.trim()) items[r.k.trim()] = r.v
@@ -169,6 +224,9 @@ onMounted(load)
 }
 .field-label {
   font-weight: 600;
+}
+.field :deep(.arco-switch) {
+  align-self: flex-start;
 }
 .meta {
   margin-left: 10px;
