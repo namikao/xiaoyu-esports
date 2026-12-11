@@ -50,6 +50,7 @@ func (s *Server) registerService(m *http.ServeMux) {
 	m.HandleFunc("POST /api/admin/service/reply", s.requireAdmin(s.adminServiceReply))
 
 	go s.serviceArchiveLoop()
+	go s.serviceAutoReplyLoop()
 }
 
 // ------------------------------------------------------------------ 工具
@@ -480,7 +481,8 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 	preview := svcMsgPreview(body)
 	t := nowISO()
 
-	if _, err := s.svcAgentOr404(in.AgentID); err != nil {
+	agent, err := s.svcAgentOr404(in.AgentID)
+	if err != nil {
 		svcAgentErr(w, err)
 		return
 	}
@@ -527,6 +529,10 @@ func (s *Server) serviceSend(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
 		return
+	}
+	// 客服离线时立刻回一条提示，不等后台扫描的延迟。
+	if cfg := s.svcAutoReplyConfig(); cfg.WhenOffline && !agent.Online {
+		s.svcAutoReply(threadID, cfg, 0)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "thread_id": threadID, "id": msgID})
 }
@@ -770,7 +776,7 @@ func (s *Server) serviceInboxReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(
-		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=? WHERE id=?`,
+		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=?, auto_replied_at=0 WHERE id=?`,
 		preview, t, in.ThreadID,
 	); err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")
@@ -989,7 +995,7 @@ func (s *Server) adminServiceReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(
-		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=? WHERE id=?`,
+		`UPDATE service_threads SET last_message=?, unread_user=unread_user+1, updated_at=?, auto_replied_at=0 WHERE id=?`,
 		svcTrunc(body, 80), t, in.ThreadID,
 	); err != nil {
 		fail(w, http.StatusInternalServerError, "发送失败")

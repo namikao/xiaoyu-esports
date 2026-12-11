@@ -75,6 +75,9 @@ func (s *Server) initServiceTables() error {
 			return err
 		}
 	}
+	if err := svcAddColumn(s.Store.DB, "service_threads", "auto_replied_at", 0); err != nil {
+		return err
+	}
 	return nil
 }
 
