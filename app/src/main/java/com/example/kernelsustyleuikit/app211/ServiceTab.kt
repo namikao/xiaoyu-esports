@@ -599,6 +599,10 @@ private fun AgentChat(thread: ServiceThread, token: String, onBack: () -> Unit) 
     ChatScreen(channel, onBack)
 }
 
+// 发送后立即拉取与 1.2s 轮询可能同时拿回同一批消息，按 id 去重，避免 LazyColumn key 冲突崩溃。
+private fun mergeMessages(old: List<ServiceMessage>, new: List<ServiceMessage>): List<ServiceMessage> =
+    (old + new).associateBy { it.id }.values.sortedBy { it.id }
+
 @Composable
 private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
     var messages by remember(ch.key) { mutableStateOf<List<ServiceMessage>>(emptyList()) }
@@ -617,7 +621,7 @@ private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
     suspend fun pullNew() {
         val after = messages.lastOrNull { it.id > 0 }?.id ?: 0
         runCatching { ch.fetch(after) }.onSuccess { (items, upto) ->
-            if (items.isNotEmpty()) messages = (messages + items).withReadUpto(ch.mySender, upto)
+            if (items.isNotEmpty()) messages = mergeMessages(messages, items).withReadUpto(ch.mySender, upto)
             else messages = messages.withReadUpto(ch.mySender, upto)
         }
     }
@@ -634,7 +638,7 @@ private fun ChatScreen(ch: ChatChannel, onBack: () -> Unit) {
             delay(1200)
             val after = messages.lastOrNull { it.id > 0 }?.id ?: 0
             runCatching { ch.fetch(after) }.onSuccess { (items, upto) ->
-                if (items.isNotEmpty()) messages = (messages + items).withReadUpto(ch.mySender, upto)
+                if (items.isNotEmpty()) messages = mergeMessages(messages, items).withReadUpto(ch.mySender, upto)
                 else messages = messages.withReadUpto(ch.mySender, upto)
             }
         }
