@@ -40,8 +40,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // 不加密/不混淆，换构建速度（发布规则：编译尽量快）
+            isMinifyEnabled = false
+            isShrinkResources = false
             vcsInfo.include = false
             if (isPrBuild) applicationIdSuffix = ".dev"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
