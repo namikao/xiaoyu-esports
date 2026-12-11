@@ -79,8 +79,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,6 +95,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,10 +109,12 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** 盲盒页开关，客服页右上角菜单里点开 */
 object BoxState {
@@ -138,7 +147,7 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
     DarkSystemBars()
     // 背景层单独给玻璃采样（Layer 里不放 drawBackdrop，避免递归 SIGSEGV）
     val bd = rememberLayerBackdrop {
-        drawRect(Color(0xFF080B14))
+        drawRect(Color(0xFF3A1652))
         drawContent()
     }
 
@@ -199,7 +208,7 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
-            GlassBackdrop()
+            BoxAnimeBackdrop()
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -325,6 +334,228 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+// ------------------------------------------------------------------ 盲盒页二次元背景
+
+private val PetalPink = Color(0xFFFF8FCF)
+private val PetalRose = Color(0xFFFFB6E3)
+private val PetalLilac = Color(0xFFD9A6FF)
+private val PetalBlue = Color(0xFFA9C4FF)
+
+private data class PetalSpec(
+    val x: Float,
+    val sway: Float,
+    val radiusDp: Float,
+    val phase: Float,
+    val spin: Float,
+    val alpha: Float,
+    val tone: Int,
+)
+
+private data class StarSpec(
+    val x: Float,
+    val y: Float,
+    val size: Float,
+    val phase: Float,
+)
+
+/**
+ * 盲盒页专属背景（不污染四个抽奖页共用的 GlassBackdrop）：
+ * 粉紫→蓝紫对角渐变 + 樱花雨 + 闪烁星星 + 大光晕 + 彩虹弧 + 云朵。
+ * 只开一个无限动画（内部三条曲线：花瓣下落、摇摆、星星闪烁）；
+ * 「移除动画」时全部静止。
+ */
+@Composable
+private fun BoxAnimeBackdrop(modifier: Modifier = Modifier) {
+    val reduce = rememberReduceMotion()
+    val anime = rememberInfiniteTransition(label = "boxAnime")
+    val fall by anime.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
+        label = "petalFall",
+    )
+    val sway by anime.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Reverse),
+        label = "petalSway",
+    )
+    val twinkle by anime.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2100, easing = LinearEasing), RepeatMode.Reverse),
+        label = "starTwinkle",
+    )
+    // 固定种子：重组不重排，每次进来花雨位置一致
+    val petals = remember {
+        val rnd = kotlin.random.Random(1225)
+        List(32) { i ->
+            PetalSpec(
+                x = rnd.nextFloat(),
+                sway = 0.02f + rnd.nextFloat() * 0.05f,
+                radiusDp = 5f + rnd.nextFloat() * 9f,
+                phase = rnd.nextFloat(),
+                spin = -1.4f + rnd.nextFloat() * 2.8f,
+                alpha = 0.35f + rnd.nextFloat() * 0.5f,
+                tone = i % 4,
+            )
+        }
+    }
+    val stars = remember {
+        val rnd = kotlin.random.Random(77)
+        List(46) {
+            StarSpec(
+                x = rnd.nextFloat(),
+                y = rnd.nextFloat(),
+                size = 0.5f + rnd.nextFloat() * 1.4f,
+                phase = rnd.nextFloat(),
+            )
+        }
+    }
+    // 单位尺寸的花瓣路径，用 transform 缩放，避免每帧生成 32 条新 Path
+    val petalPath = remember {
+        Path().apply {
+            moveTo(0f, 1f)
+            cubicTo(-0.96f, 0.32f, -0.82f, -1.02f, -0.26f, -0.6f)
+            quadraticBezierTo(0f, -0.42f, 0.26f, -0.6f)
+            cubicTo(0.82f, -1.02f, 0.96f, 0.32f, 0f, 1f)
+            close()
+        }
+    }
+
+    Canvas(modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        // 1. 对角粉紫 → 蓝紫渐变（比原来的深蓝底亮一个档）
+        drawRect(
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFF8A1E77),
+                    Color(0xFF6D27A6),
+                    Color(0xFF4630B8),
+                    Color(0xFF25336F),
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w, h),
+            ),
+        )
+        // 2. 斜向粉光 + 右下的紫光，制造“二次元天空”的层次
+        drawRect(
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFFFF6FBF).copy(alpha = 0.34f),
+                    Color.Transparent,
+                    Color(0xFF7C5CFF).copy(alpha = 0.24f),
+                ),
+                start = Offset(w * 0.08f, 0f),
+                end = Offset(w * 0.92f, h * 0.8f),
+            ),
+        )
+
+        // 3. 四团大光晕：粉、紫、青、暖橙
+        drawAnimeGlow(Color(0xFFFF64C4), 0.42f, 0.20f, 0.18f, 0.62f)
+        drawAnimeGlow(Color(0xFF9B5CFF), 0.38f, 0.88f, 0.10f, 0.55f)
+        drawAnimeGlow(Color(0xFF4FD8FF), 0.26f, 0.55f, 1.02f, 0.62f)
+        drawAnimeGlow(Color(0xFFFFC46B), 0.16f, 0.08f, 0.62f, 0.40f)
+
+        // 4. 彩虹弧带
+        drawArc(
+            brush = Brush.sweepGradient(
+                listOf(
+                    Color(0xFFFF6FB4),
+                    Color(0xFFFFB067),
+                    Color(0xFFFFF07A),
+                    Color(0xFF6EE7C2),
+                    Color(0xFF6FD8FF),
+                    Color(0xFF9B7BFF),
+                    Color(0xFFFF6FB4),
+                ),
+            ),
+            startAngle = -200f,
+            sweepAngle = 140f,
+            useCenter = false,
+            topLeft = Offset(w * 0.02f, -h * 0.06f),
+            size = androidx.compose.ui.geometry.Size(w * 0.96f, w * 0.96f),
+            style = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Round),
+            alpha = 0.22f,
+        )
+
+        // 5. 云朵：两小簇 Canvas 椭圆云，不引用图片
+        drawAnimeCloud(Offset(w * 0.14f, h * 0.16f), w * 0.15f, Color.White)
+        drawAnimeCloud(Offset(w * 0.88f, h * 0.34f), w * 0.11f, Color(0xFFE7D9FF))
+
+        // 6. 星星闪烁（十字星 + 圆点）
+        stars.forEach { st ->
+            val tw = if (reduce) 0.8f else
+                (sin((twinkle * 2f + st.phase) * PI.toFloat()) + 1f) / 2f
+            val c = Offset(w * st.x, h * st.y)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.10f + 0.55f * tw),
+                radius = (0.5f + st.size * tw).dp.toPx(),
+                center = c,
+            )
+            if (st.size > 1.0f) {
+                val r = (2f + st.size * 2.4f).dp.toPx() * (0.5f + 0.5f * tw)
+                val a = Color.White.copy(alpha = 0.22f + 0.4f * tw)
+                drawLine(a, c - Offset(r, 0f), c + Offset(r, 0f), strokeWidth = 0.9.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(a, c - Offset(0f, r), c + Offset(0f, r), strokeWidth = 0.9.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
+
+        // 7. 樱花雨：下落 + 左右摇摆 + 旋转，透明度和大小各不相同
+        val fp = if (reduce) 0.42f else fall
+        val sw = if (reduce) 0.5f else sway
+        petals.forEach { s ->
+            // 相位错开即错峰，速度统一 1 圈/周期，循环回绕时不会跳帧
+            val prog = (fp + s.phase) % 1f
+            val y = prog * (h + 160f) - 80f
+            val x = w * s.x +
+                sin((prog * 2.4f + s.phase) * PI.toFloat() * 2f) * w * s.sway +
+                (sw - 0.5f) * w * 0.015f
+            val tone = when (s.tone) {
+                0 -> PetalPink
+                1 -> PetalRose
+                2 -> PetalLilac
+                else -> PetalBlue
+            }
+            val r = s.radiusDp.dp.toPx()
+            val rot = s.spin * 360f * prog
+            withTransform({
+                translate(x, y)
+                rotate(rot, pivot = Offset.Zero)
+                scale(r, r, pivot = Offset.Zero)
+            }) {
+                drawPath(
+                    petalPath,
+                    tone.copy(alpha = s.alpha * (0.72f + 0.28f * sin(prog * PI.toFloat()))),
+                )
+            }
+        }
+    }
+}
+
+/** 大光晕：cx/cy 为屏幕比例，r 相对短边 */
+private fun DrawScope.drawAnimeGlow(color: Color, alpha: Float, cx: Float, cy: Float, r: Float) {
+    drawRect(
+        Brush.radialGradient(
+            listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * 0.45f), Color.Transparent),
+            center = Offset(size.width * cx, size.height * cy),
+            radius = size.minDimension * r,
+        ),
+    )
+}
+
+/** 软云：几个半透明圆叠出来的云团 */
+private fun DrawScope.drawAnimeCloud(center: Offset, radius: Float, tint: Color) {
+    val a = 0.10f
+    drawCircle(tint.copy(alpha = a), radius * 0.55f, center)
+    drawCircle(tint.copy(alpha = a * 0.9f), radius * 0.40f, center + Offset(-radius * 0.62f, radius * 0.12f))
+    drawCircle(tint.copy(alpha = a * 0.9f), radius * 0.44f, center + Offset(radius * 0.64f, radius * 0.16f))
+    drawCircle(tint.copy(alpha = a * 0.8f), radius * 0.34f, center + Offset(-radius * 0.22f, -radius * 0.34f))
+    drawCircle(tint.copy(alpha = a * 0.8f), radius * 0.30f, center + Offset(radius * 0.34f, -radius * 0.26f))
+}
+
 @Composable
 internal fun AppTopBar(
     soundOn: Boolean,
@@ -429,6 +660,8 @@ private fun Stage(
     val closed = arts.first
     val opened = arts.second
     val enter = remember { Animatable(0f) }
+    // 按下时给被点的盒子一圈高光，松手即灭
+    var focusNo by remember { mutableIntStateOf(-1) }
     LaunchedEffect(slots.size) {
         enter.snapTo(0f)
         enter.animateTo(1f, tween(520))
@@ -442,28 +675,62 @@ private fun Stage(
                 .fillMaxWidth()
                 .height(stageH)
                 .pointerInput(info, loading) {
-                    detectTapGestures { off ->
-                        if (loading || info == null) return@detectTapGestures
+                    fun hitAt(off: Offset): Int? {
+                        if (loading || info == null) return null
                         val geoms = layoutBoxes(slots.size, size.width.toFloat(), size.height.toFloat())
                         val hit = geoms.firstOrNull {
                             val half = it.size * 0.5f
                             off.x >= it.x - half && off.x <= it.x + half &&
                                 off.y >= it.y - it.size * 0.55f && off.y <= it.y + it.size * 0.55f
                         }
-                        if (hit != null) {
-                            val slot = slots.getOrNull(hit.no - 1)
-                            if (slot != null && !slot.opened) onPick(slot.no)
-                        }
+                        return hit?.no
                     }
+                    detectTapGestures(
+                        onPress = { off ->
+                            val no = hitAt(off) ?: -1
+                            focusNo = no
+                            tryAwaitRelease()
+                            if (focusNo == no) focusNo = -1
+                        },
+                        onTap = { off ->
+                            val no = hitAt(off) ?: return@detectTapGestures
+                            val slot = slots.getOrNull(no - 1)
+                            if (slot != null && !slot.opened) onPick(slot.no)
+                        },
+                    )
                 },
         ) {
-            // 展台底：跟随页面深色，不再铺原站亮底图
-            drawRect(Brush.verticalGradient(listOf(Color(0xFF131A2E), Color(0xFF090D18))))
+            // 展台底：粉紫夜色，不再铺原站亮底图
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF3E1B5E), Color(0xFF26123F), Color(0xFF150C2A)),
+                ),
+            )
             drawIntoCanvas { composeCanvas ->
                 val c = composeCanvas.nativeCanvas
                 val w = size.width
                 val h = size.height
                 val p = enter.value
+
+                // 彩色光柱：粉 / 紫 / 青三束从顶部打下来
+                val beamColors = intArrayOf(0x44FF7EC8, 0x38B05CFF, 0x2E54E0FF)
+                beamColors.forEachIndexed { i, col ->
+                    val cx = w * (0.30f + i * 0.20f)
+                    val spread = w * (0.11f + i * 0.07f)
+                    val path = AndroidPath().apply {
+                        moveTo(cx - w * 0.05f, -h * 0.02f)
+                        lineTo(cx + w * 0.05f, -h * 0.02f)
+                        lineTo(cx + spread, h)
+                        lineTo(cx - spread, h)
+                        close()
+                    }
+                    c.drawPath(path, APaint().apply {
+                        shader = LinearGradient(
+                            0f, 0f, 0f, h,
+                            intArrayOf(col, col and 0x00FFFFFF, 0), null, Shader.TileMode.CLAMP,
+                        )
+                    })
+                }
 
                 val veil = APaint().apply {
                     shader = RadialGradient(
@@ -487,12 +754,12 @@ private fun Stage(
                 }
                 c.drawRect(0f, h * 0.78f, w, h, foot)
 
-                // 顶部追光：把视线压到盒子上，同时提亮贴图边缘
+                // 顶部追光：粉紫舞台灯，把视线压到盒子上
                 val spot = APaint().apply {
                     shader = RadialGradient(
-                        w * 0.5f, h * 0.16f, max(w, h) * 0.66f,
-                        intArrayOf(0x30FFE9B8, 0x16FFC978, 0x00000000),
-                        floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP,
+                        w * 0.5f, h * 0.14f, max(w, h) * 0.70f,
+                        intArrayOf(0x55FFB3E0, 0x33B05CFF, 0x002A0F45),
+                        floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP,
                     )
                 }
                 c.drawRect(0f, 0f, w, h, spot)
@@ -510,7 +777,7 @@ private fun Stage(
 
                 // 每行的玻璃层板
                 val rows = geoms.groupBy { it.y }
-                rows.values.forEach { row ->
+                rows.values.forEachIndexed { rowIndex, row ->
                     val s = row.first().size
                     val left = row.minOf { it.x } - s * 0.95f
                     val right = row.maxOf { it.x } + s * 0.95f + s * 0.40f
@@ -518,11 +785,15 @@ private fun Stage(
                     val ph = s * 0.22f
                     val r = max(2f, ph * 0.22f)
 
-                    // 展台地池：每行底下一团暖光，盒子像摆在灯上
+                    // 展台地池：每行底下一团彩色灯光，盒子像摆在灯上
                     val pool = APaint().apply {
                         shader = RadialGradient(
-                            (left + right) / 2f, top + ph * 1.3f, s * 2.3f,
-                            intArrayOf(0x2AFFD98A, 0x0DFFC978, 0x00000000),
+                            (left + right) / 2f, top + ph * 1.3f, s * 2.4f,
+                            intArrayOf(
+                                if (rowIndex % 2 == 0) 0x55FF7EC8 else 0x4AB05CFF,
+                                0x2A54E0FF,
+                                0x00000000,
+                            ),
                             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
                         )
                     }
@@ -586,6 +857,40 @@ private fun Stage(
                     if (shown <= 0f) return@forEachIndexed
                     if (slot.no == hiddenNo) return@forEachIndexed
 
+                    // 每盒底下一圈彩色光池（粉 / 紫 / 青轮换）
+                    val haloCol = when (index % 3) {
+                        0 -> 0x52FF7EC8
+                        1 -> 0x46B05CFF
+                        else -> 0x3E54E0FF
+                    }
+                    val hx = g.x
+                    val hy = g.y + g.size * 0.55f
+                    val hr = g.size * 0.95f
+                    val haloAlpha = (shown * 255).toInt()
+                    val halo = APaint().apply {
+                        alpha = haloAlpha
+                        shader = RadialGradient(
+                            hx, hy, hr,
+                            intArrayOf(haloCol, haloCol and 0x00FFFFFF, 0),
+                            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+                        )
+                    }
+                    c.drawCircle(hx, hy, hr, halo)
+
+                    // 按下选中：盒子背后一圈金色高光
+                    val focus = slot.no == focusNo
+                    if (focus) {
+                        val fcx = g.imgLeft + g.imgW / 2f
+                        val fcy = g.imgTop + g.imgH * 0.5f
+                        c.drawCircle(fcx, fcy, g.size * 1.05f, APaint().apply {
+                            shader = RadialGradient(
+                                fcx, fcy, g.size * 1.05f,
+                                intArrayOf(0x66FFE38A.toInt(), 0x22FF8FCF, 0x00000000),
+                                floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP,
+                            )
+                        })
+                    }
+
                     bmp.alpha = ((if (loading) 0.85f else 1f) * shown * 255).toInt()
                     val bitmap = if (slot.opened) opened else closed
                     if (bitmap != null) {
@@ -609,6 +914,18 @@ private fun Stage(
                         cy - (numPaint.ascent() + numPaint.descent()) / 2f,
                         numPaint,
                     )
+
+                    if (focus) {
+                        val outline = APaint(APaint.ANTI_ALIAS_FLAG).apply {
+                            style = APaint.Style.STROKE
+                            strokeWidth = max(1.5f, g.size * 0.032f)
+                            color = 0xFFFFE38A.toInt()
+                        }
+                        c.drawRoundRect(
+                            RectF(g.imgLeft, g.imgTop, g.imgLeft + g.imgW, g.imgTop + g.imgH),
+                            g.size * 0.18f, g.size * 0.18f, outline,
+                        )
+                    }
                 }
                 dot.alpha = 255
                 ring.alpha = 255
@@ -642,6 +959,13 @@ private fun BoxWinners(winners: List<Winner>) {
         animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Reverse),
         label = "boxWinnerPulse",
     )
+    // 金→粉→金的渐变文字，比纯金色更抢眼
+    val goldPink = remember {
+        Brush.horizontalGradient(
+            listOf(Color(0xFFFFE79A), Color(0xFFFF9AD5), Color(0xFFFFD35C)),
+        )
+    }
+    val neon = remember { Shadow(Color(0xFFFF5FBF).copy(alpha = 0.55f), blurRadius = 7f) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -650,21 +974,42 @@ private fun BoxWinners(winners: List<Winner>) {
             .background(
                 Brush.horizontalGradient(
                     listOf(
-                        GameGold.copy(alpha = 0.20f),
-                        Color(0xFF1A1424).copy(alpha = 0.55f),
-                        GameGold.copy(alpha = 0.10f),
+                        Color(0xFFFFD35C).copy(alpha = 0.22f),
+                        Color(0xFFB056FF).copy(alpha = 0.20f),
+                        Color(0xFF1A1026).copy(alpha = 0.55f),
+                        Color(0xFFFF8FCF).copy(alpha = 0.16f),
                     ),
                 ),
             )
-            .border(1.dp, GameGold.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+            .border(
+                1.dp,
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFFFFE79A).copy(alpha = 0.55f),
+                        Color(0xFFFF8FCF).copy(alpha = 0.40f),
+                        Color(0xFFB056FF).copy(alpha = 0.35f),
+                    ),
+                ),
+                RoundedCornerShape(16.dp),
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.size(7.dp)) {
-            drawCircle(GameGold.copy(alpha = if (reduce) 1f else pulse))
+        Canvas(Modifier.size(9.dp)) {
+            drawCircle(
+                Color(0xFFFF8FCF).copy(alpha = (if (reduce) 0.5f else 0.35f * pulse)),
+                radius = size.minDimension / 2f,
+            )
+            drawCircle(
+                Color(0xFFFFE79A).copy(alpha = if (reduce) 1f else pulse),
+                radius = size.minDimension * 0.32f,
+            )
         }
         Spacer(Modifier.width(8.dp))
-        Text("刚刚开出", color = GameGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+        Text(
+            "刚刚开出",
+            style = TextStyle(brush = goldPink, fontSize = 11.sp, fontWeight = FontWeight.Black, shadow = neon),
+        )
         Spacer(Modifier.width(8.dp))
         Crossfade(
             targetState = index.coerceIn(0, winners.lastIndex),
@@ -684,9 +1029,12 @@ private fun BoxWinners(winners: List<Winner>) {
                 Text("抽中 ", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp)
                 Text(
                     w.prize,
-                    color = GameGold,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Black,
+                    style = TextStyle(
+                        brush = goldPink,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Black,
+                        shadow = neon,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(0.58f),
@@ -708,20 +1056,45 @@ private fun InfoSheet(
 ) {
     val total = info?.total ?: 0
     val left = if (info != null) max(0, info.total - info.opened) else 0
+    val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
 
     Column(
         Modifier
             .fillMaxWidth()
+            .clip(panelShape)
+            // 粉紫发光玻璃：顶部透出舞台光，往下压深保证白字可读
             .background(
                 Brush.verticalGradient(
-                    0f to Color(0xFF05080F).copy(alpha = 0.0f),
-                    0.16f to Color(0xFF05080F).copy(alpha = 0.44f),
-                    1f to Color(0xFF05080F).copy(alpha = 0.62f),
+                    0f to Color.Transparent,
+                    0.22f to Color(0xFF4A1E63).copy(alpha = 0.55f),
+                    1f to Color(0xFF1C0F2E).copy(alpha = 0.80f),
                 ),
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFFFF9AD5).copy(alpha = 0.45f),
+                        Color(0xFFB05CFF).copy(alpha = 0.18f),
+                        Color.Transparent,
+                    ),
+                ),
+                panelShape,
             )
             .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // 顶部内高光：玻璃边缘的一线粉光
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color(0xFFFFB6E3).copy(alpha = 0.85f), Color.Transparent),
+                    ),
+                ),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             LittlePill(Icons.Rounded.Inventory2, "盲盒")
             LittlePill(Icons.Rounded.AccessTime, "无结束时间", green = true)
@@ -933,33 +1306,47 @@ private fun Dock(
     val unit = info?.pointsPerTicket ?: 1000
     val left = if (info != null) max(0, info.total - info.opened) else 0
     Box(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        // 按钮背后一团蓝光，让固定栏不像一块贴纸
+        // 按钮背后一团粉紫光，让固定栏不像一块贴纸
         Canvas(Modifier.matchParentSize()) {
             drawRect(
                 Brush.radialGradient(
-                    listOf(BlueA.copy(alpha = 0.30f), Color.Transparent),
+                    listOf(
+                        Color(0xFFFF4FA8).copy(alpha = 0.36f),
+                        Color(0xFF8A5CFF).copy(alpha = 0.18f),
+                        Color.Transparent,
+                    ),
                     center = Offset(size.width / 2f, size.height * 0.85f),
-                    radius = size.width * 0.58f,
+                    radius = size.width * 0.62f,
                 ),
             )
         }
         Row(
             Modifier
                 .fillMaxWidth()
-                .shadow(20.dp, RoundedCornerShape(24.dp), clip = false)
+                .shadow(
+                    20.dp,
+                    RoundedCornerShape(24.dp),
+                    clip = false,
+                    ambientColor = Color(0x66FF4FA8),
+                    spotColor = Color(0x66B23BFF),
+                )
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF151D2C).copy(alpha = 0.74f),
-                            Color(0xFF080C14).copy(alpha = 0.62f),
+                            Color(0xFF3C1B57).copy(alpha = 0.76f),
+                            Color(0xFF170C28).copy(alpha = 0.66f),
                         ),
                     ),
                 )
                 .border(
                     1.dp,
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f)),
+                        listOf(
+                            Color(0xFFFFB6E3).copy(alpha = 0.42f),
+                            Color(0xFFB05CFF).copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.06f),
+                        ),
                     ),
                     RoundedCornerShape(24.dp),
                 )
@@ -971,7 +1358,18 @@ private fun Dock(
                     .height(54.dp)
                     .glassClickable(enabled = !loading) { onClick() }
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF3189FF), BlueA, BlueB))),
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFFFF4D9D), Color(0xFFB23BFF), Color(0xFF6C5CFF)),
+                        ),
+                    )
+                    // 内高光：按钮上半段一道白光
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.03f), Color.Transparent),
+                        ),
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.width(20.dp))
