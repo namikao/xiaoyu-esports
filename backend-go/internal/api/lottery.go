@@ -534,6 +534,64 @@ func lotteryTakeCard(tx *sql.Tx, prize lotteryPrize, userID int64) (lotteryCard,
 		`SELECT id, code, name, project FROM lottery_cards WHERE prize_id = 0 AND used_by = 0 LIMIT 1`)
 }
 
+// lotteryCardStock 奖品还有没有卡密可发，口径与 lotteryTakeCard 的取卡顺序一致。
+func lotteryCardStock(q lotteryQ, p lotteryPrize) (bool, error) {
+	count := func(query string, args ...any) (int64, error) {
+		var n int64
+		err := q.QueryRow(query, args...).Scan(&n)
+		return n, err
+	}
+	if name := strings.TrimSpace(p.PoolName); name != "" {
+		n, err := count(
+			`SELECT COUNT(*) FROM lottery_cards WHERE name = ? AND project = ? AND used_by = 0`,
+			name, strings.TrimSpace(p.PoolProject))
+		return n > 0, err
+	}
+	if p.ID != 0 {
+		n, err := count(`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = ? AND used_by = 0`, p.ID)
+		if err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	n, err := count(`SELECT COUNT(*) FROM lottery_cards WHERE prize_id = 0 AND used_by = 0`)
+	return n > 0, err
+}
+
+// lotteryDrawablePrizes 抽奖/开盒用的奖品池：剔掉卡密池已空的卡密奖品。
+// 池空时抽中它只会被降级成「谢谢参与」，等于让用户白中一次、记录里也查不到。
+func lotteryDrawablePrizes(q lotteryQ, mode string) ([]lotteryPrize, error) {
+	prizes, err := lotteryPrizes(q, mode, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]lotteryPrize, 0, len(prizes))
+	for _, p := range prizes {
+		if p.Kind == "card" {
+			ok, err := lotteryCardStock(q, p)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		// 全是空池：退回原列表，别让整页玩法报「没配置奖品」
+		return prizes, nil
+	}
+	return out, nil
+}
+
+// lotteryWonName 卡密被抢空时这次什么都没发，返回给用户的就不再是那个奖品名。
+func lotteryWonName(prize lotteryPrize, kind string) string {
+	if kind == "none" && prize.Kind == "card" {
+		return "谢谢参与"
+	}
+	return prize.Name
+}
+
 // lotteryCardName 老卡密没名字时用奖品名兜底。
 func lotteryCardName(c lotteryCard, prize lotteryPrize) string {
 	if n := strings.TrimSpace(c.Name); n != "" {
@@ -790,7 +848,7 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			}
 		}
 
-		prizes, err := lotteryPrizes(tx, mode, true)
+		prizes, err := lotteryDrawablePrizes(tx, mode)
 		if err != nil {
 			return err
 		}
@@ -847,7 +905,7 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 		if _, err := tx.Exec(
 			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
 				` VALUES (?,?,?,?,?,?,?,?,?)`,
-			u.ID, mode, prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
+			u.ID, mode, lotteryWonName(prize, kind), kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
 		); err != nil {
 			return err
 		}
@@ -866,7 +924,7 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"prize": map[string]any{
-			"id": prize.ID, "name": prize.Name, "kind": kind, "value": value, "code": code,
+			"id": prize.ID, "name": lotteryWonName(prize, kind), "kind": kind, "value": value, "code": code,
 			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
 			"project": lotteryCardProject(card),
 		},
@@ -901,7 +959,7 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 	paidWith := "free"
 
 	err := s.lotteryTx(func(tx *sql.Tx) error {
-		prizes, err := lotteryPrizes(tx, "scratch", true)
+		prizes, err := lotteryDrawablePrizes(tx, "scratch")
 		if err != nil {
 			return err
 		}
@@ -969,7 +1027,7 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 		if _, err := tx.Exec(
 			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
 				` VALUES (?,?,?,?,?,?,?,?,?)`,
-			u.ID, "scratch", prize.Name, kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
+			u.ID, "scratch", lotteryWonName(prize, kind), kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
 		); err != nil {
 			return err
 		}
@@ -982,7 +1040,7 @@ func (s *Server) lotteryScratch(w http.ResponseWriter, r *http.Request, u lotter
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"prize": map[string]any{
-			"id": prize.ID, "name": prize.Name, "kind": kind, "value": value, "code": code,
+			"id": prize.ID, "name": lotteryWonName(prize, kind), "kind": kind, "value": value, "code": code,
 			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
 			"project": lotteryCardProject(card),
 		},
@@ -1013,7 +1071,7 @@ func (s *Server) lotteryNewBoxRound(tx *sql.Tx) (lotteryBoxRound, error) {
 	if size > 24 {
 		size = 24
 	}
-	prizes, err := lotteryPrizes(tx, "box", true)
+	prizes, err := lotteryDrawablePrizes(tx, "box")
 	if err != nil {
 		return lotteryBoxRound{}, err
 	}
