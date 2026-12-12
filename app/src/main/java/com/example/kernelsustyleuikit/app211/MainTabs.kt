@@ -497,6 +497,7 @@ fun MainTabs(
                 session = session,
                 onNeedLogin = onLoginRequest,
                 onClose = { LotteryState.open = false },
+                cfg = appCfg,
             )
         }
         LotteryOverlayPop(ScratchState.open, onClosed = { walletTick++ }) {

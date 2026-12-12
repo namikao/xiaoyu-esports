@@ -214,6 +214,8 @@ object Api {
             else AppConfig.DEFAULT_CHAT_GROUP,
             profileNickEdit = flagOn(o, "profile_nick_edit"),
             profileAvatarEdit = flagOn(o, "profile_avatar_edit"),
+            lotteryTenEnabled = flagOn(o, "lottery_ten_enabled"),
+            lotteryTenCost = o.optInt("lottery_ten_cost", 10).takeIf { it > 0 } ?: 10,
             avatarPresets = o.optString("avatar_presets")
                 .split('\n', ',', ' ')
                 .map { it.trim() }
@@ -450,6 +452,35 @@ object Api {
             cardContent = p.optString("card_content"),
             project = p.optString("project"),
         )
+    }
+
+    /** 十连抽：一次扣费、服务端连发 10 次，返回 10 条结果。 */
+    suspend fun lotteryDrawTen(token: String, pay: String?): TenDrawResult {
+        val o = JSONObject(
+            exec(
+                Request.Builder().url("$BASE/api/v1/lottery/draw-ten")
+                    .post(obj("mode" to "paid", "pay" to pay).toRequestBody(jsonType))
+                    .apply { header("Authorization", "Bearer $token") }.build()
+            )
+        )
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        val items = (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let {
+                LotteryResult(
+                    index = it.optInt("index"),
+                    name = it.optString("name"),
+                    kind = it.optString("kind"),
+                    value = it.optInt("value"),
+                    code = it.optString("code"),
+                    points = o.optInt("points"),
+                    tickets = o.optInt("tickets"),
+                    cardName = it.optString("card_name"),
+                    cardContent = it.optString("card_content"),
+                    project = it.optString("project"),
+                )
+            }
+        }
+        return TenDrawResult(items, o.optInt("points"), o.optInt("tickets"))
     }
 
     suspend fun lotteryRedeem(token: String, code: String): LotteryRedeemResult {
@@ -739,6 +770,9 @@ data class AppConfig(
     val profileAvatarEdit: Boolean = true,
     /** 后台配的候选头像，一行一个 */
     val avatarPresets: List<String> = emptyList(),
+    /** 收费盘十连抽：后台开了才显示按钮，cost 是十次共扣多少张券 */
+    val lotteryTenEnabled: Boolean = false,
+    val lotteryTenCost: Int = 10,
 ) {
     companion object {
         const val DEFAULT_AFTER_SALE_GROUP = "1137354980"
@@ -929,6 +963,8 @@ data class LotteryRedeemResult(
     val points: Int,
     val tickets: Int,
 )
+
+data class TenDrawResult(val items: List<LotteryResult>, val points: Int, val tickets: Int)
 
 data class LotteryResult(
     val index: Int,
