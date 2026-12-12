@@ -59,22 +59,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Write sign.properties
+      - name: Decode release keystore
         if: github.event_name == 'workflow_dispatch'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           [ -n "$KEYSTORE_B64" ] || { echo "缺少 KEYSTORE_BASE64 secret"; exit 1; }
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          {
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
-            echo "KEYSTORE_PASSWORD=$KS_PASS"
-            echo "KEY_ALIAS=$KEY_ALIAS"
-            echo "KEY_PASSWORD=$KEY_PASS"
-          } > sign.properties
+          # 只打印证书身份（公开信息），用来核对 CI 用的到底是不是线上那把 key
+          keytool -J-Duser.language=en -list -v \
+            -keystore "$RUNNER_TEMP/release.jks" -storepass "$KS_PASS" 2>/dev/null \
+            | grep -E "^(Alias name|Owner|SHA256)" || true
 
       - name: compileReleaseKotlin (PR / push，只验证编译，不出包)
         if: github.event_name != 'workflow_dispatch'
@@ -84,7 +80,22 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           API_BASE: ${{ inputs.api_base }}
-        run: ./gradlew :app:assembleRelease --no-daemon -PxyApiBase="$API_BASE"
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon -PxyApiBase="$API_BASE" \
+            -PKEYSTORE_FILE="$RUNNER_TEMP/release.jks" \
+            -PKEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            -PKEY_ALIAS="$KEY_ALIAS" \
+            -PKEY_PASSWORD="$KEY_PASSWORD"
+
+      - name: Verify APK signature
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          "$BT/apksigner" verify --print-certs "$APK"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
