@@ -90,6 +90,7 @@ import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -235,8 +236,14 @@ private enum class Tab(
 }
 
 @Composable
-fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> Unit) {
+fun MainTabs(
+    session: SessionData?,
+    onLogout: () -> Unit,
+    onLoginRequest: () -> Unit,
+    onProfileSaved: (SessionData) -> Unit = {},
+) {
     var tab by remember { mutableStateOf(Tab.Home) }
+    var appCfg by remember { mutableStateOf(AppConfig()) }
     var announce by remember { mutableStateOf<Announce?>(null) }
     var announceOpen by remember { mutableStateOf(false) }
     // 抽奖 overlay 关掉后 +1，首页据此重新拉积分/券余额
@@ -282,6 +289,7 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         WallpaperStore.load(wallpaperCtx)
         // 后台配置只拉一次：参数 · 教学入口的两个链接（读不到就是默认链接）
         val cfg = Api.config()
+        appCfg = cfg
         TutorialState.url = cfg.tutorialUrl
         TutorialState.mirrorUrl = cfg.tutorialMirrorUrl
         PoxiaoGroups.afterSale = cfg.afterSaleGroup
@@ -395,6 +403,8 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
                                     onLogout = onLogout,
                                     tabAnim = tabAnim,
                                     onTabAnimChange = changeAnim,
+                                    canEditProfile = appCfg.profileNickEdit || appCfg.profileAvatarEdit,
+                                    onEditProfile = { ProfileEditState.open = true },
                                 )
                             }
                         }
@@ -517,6 +527,15 @@ fun MainTabs(session: SessionData?, onLogout: () -> Unit, onLoginRequest: () -> 
         // 我的中奖记录：设置页入口
         LotteryOverlayPop(MyPrizesState.open) {
             MyPrizesOverlay(session = session, onClose = { MyPrizesState.open = false })
+        }
+        // 编辑资料：昵称 / 头像，开关与候选头像都来自后台配置
+        if (ProfileEditState.open && session != null) {
+            ProfileEditOverlay(
+                session = session,
+                cfg = appCfg,
+                onSaved = { onProfileSaved(it) },
+                onClose = { ProfileEditState.open = false },
+            )
         }
         AnnounceSheet(
             visible = announceOpen,
@@ -705,6 +724,8 @@ private fun SettingsAccountCard(
     accent: Color,
     index: Int,
     onAction: () -> Unit,
+    avatarUrl: String = "",
+    onEdit: (() -> Unit)? = null,
 ) {
     val enter = rememberLiquidEnter(index, step = 50L)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp).liquidEnter(enter, rise = 14.dp)) {
@@ -728,7 +749,9 @@ private fun SettingsAccountCard(
                         .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (initial == null) {
+                    if (avatarUrl.isNotBlank()) {
+                        ProfileAvatar(avatarUrl, 52.dp)
+                    } else if (initial == null) {
                         Icon(
                             Icons.Rounded.Person,
                             contentDescription = null,
@@ -774,6 +797,24 @@ private fun SettingsAccountCard(
                 Icon(actionIcon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(actionLabel, color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+            if (onEdit != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
+                        .glassClickable { onEdit() },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("编辑资料", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
         }
@@ -1226,6 +1267,8 @@ private fun SettingsTab(
     onLogout: () -> Unit,
     tabAnim: String,
     onTabAnimChange: (String) -> Unit,
+    canEditProfile: Boolean = false,
+    onEditProfile: () -> Unit = {},
 ) {    var online by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { online = Api.health() }
     val nick = session.nick.ifBlank { session.email.substringBefore("@") }
@@ -1247,11 +1290,13 @@ private fun SettingsTab(
             nick = nick,
             mail = session.email,
             initial = nick.take(1).ifBlank { null },
+            avatarUrl = session.avatar,
             actionLabel = "退出登录",
             actionIcon = Icons.Rounded.Logout,
             accent = Danger,
             index = 0,
             onAction = onLogout,
+            onEdit = if (canEditProfile) onEditProfile else null,
         )
         SettingsGroup(hazeState, "福利", index = 1) {
             SettingsRow(

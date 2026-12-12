@@ -3,6 +3,7 @@ package com.example.kernelsustyleuikit.app211
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -22,6 +23,13 @@ object Api {
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    // 头像上传是几 MB 的 multipart，25 秒写超时在弱网下会先超时（服务端其实已经收下），
+    // 单独放宽，避免「上传成功却提示连不上服务器」。
+    private val uploadClient = client.newBuilder()
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
     /** 下载安装包用：几十 MB，读超时放宽到 5 分钟。 */
     private val downloadClient = client.newBuilder()
         .readTimeout(5, TimeUnit.MINUTES)
@@ -38,9 +46,9 @@ object Api {
         }.getOrElse { "请求失败（HTTP $status）" }
     }
 
-    private suspend fun exec(req: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun exec(req: Request, http: OkHttpClient = client): String = withContext(Dispatchers.IO) {
         try {
-            client.newCall(req).execute().use { resp ->
+            http.newCall(req).execute().use { resp ->
                 val text = resp.body.string()
                 if (!resp.isSuccessful) throw ApiException(resp.code, detailOf(text, resp.code))
                 text
@@ -93,6 +101,7 @@ object Api {
             token = token,
             email = u?.optString("email").orEmpty(),
             nick = u?.optString("nick").orEmpty(),
+            avatar = u?.optString("avatar").orEmpty(),
         )
     }
 
@@ -110,6 +119,68 @@ object Api {
                 .post(obj("email" to email, "password" to password, "nick" to nick, "code" to code).toRequestBody(jsonType)).build()
         )
         return authOf(text)
+    }
+
+    /** 拉一次自己的资料：换设备或后台改过昵称/头像时同步本地会话。 */
+    suspend fun me(token: String): AuthResult = userOf(exec(get("/api/v1/auth/me", token)), token)
+
+    /** 改昵称：成功后返回新的用户信息（token 不变）。 */
+    suspend fun updateNickname(token: String, nick: String): AuthResult {
+        val text = exec(
+            Request.Builder().url("$BASE/api/v1/profile/nickname")
+                .post(obj("nick" to nick).toRequestBody(jsonType))
+                .apply { header("Authorization", "Bearer $token") }.build()
+        )
+        return userOf(text, token)
+    }
+
+    /** 从后台配的候选头像里挑一个。 */
+    suspend fun updateAvatar(token: String, url: String): AuthResult {
+        val text = exec(
+            Request.Builder().url("$BASE/api/v1/profile/avatar")
+                .post(obj("url" to url).toRequestBody(jsonType))
+                .apply { header("Authorization", "Bearer $token") }.build()
+        )
+        return userOf(text, token)
+    }
+
+    /** 自己上传头像：jpg / png / webp，3MB 以内，服务端会再看文件头。 */
+    suspend fun uploadAvatar(token: String, bytes: ByteArray, mime: String): AuthResult {
+        val ext = when (mime) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> "jpg"
+        }
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "avatar.$ext", bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        val text = exec(
+            Request.Builder().url("$BASE/api/v1/profile/avatar")
+                .post(body)
+                .apply { header("Authorization", "Bearer $token") }.build(),
+            uploadClient,
+        )
+        return userOf(text, token)
+    }
+
+    private fun flagOn(o: JSONObject, key: String): Boolean {
+        if (!o.has(key)) return true
+        return when (o.optString(key).trim().lowercase()) {
+            "0", "false", "off", "no" -> false
+            else -> true
+        }
+    }
+
+    private fun userOf(text: String, token: String): AuthResult {
+        val o = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        val u = o.optJSONObject("user") ?: JSONObject()
+        return AuthResult(
+            token = token,
+            email = u.optString("email"),
+            nick = u.optString("nick"),
+            avatar = u.optString("avatar"),
+        )
     }
 
     suspend fun announce(): Announce? {
@@ -141,6 +212,12 @@ object Api {
             else AppConfig.DEFAULT_AFTER_SALE_GROUP,
             chatGroup = if (o.has("poxiao_chat_group")) o.optString("poxiao_chat_group").trim()
             else AppConfig.DEFAULT_CHAT_GROUP,
+            profileNickEdit = flagOn(o, "profile_nick_edit"),
+            profileAvatarEdit = flagOn(o, "profile_avatar_edit"),
+            avatarPresets = o.optString("avatar_presets")
+                .split('\n', ',', ' ')
+                .map { it.trim() }
+                .filter { it.startsWith("http://") || it.startsWith("https://") },
         )
     }
 
@@ -645,7 +722,7 @@ object Api {
     }
 }
 
-data class AuthResult(val token: String, val email: String, val nick: String)
+data class AuthResult(val token: String, val email: String, val nick: String, val avatar: String = "")
 
 /**
  * App 配置：破晓参数/教学页的链接。
@@ -657,6 +734,11 @@ data class AppConfig(
     val tutorialMirrorUrl: String = DEFAULT_TUTORIAL_MIRROR_URL,
     val afterSaleGroup: String = DEFAULT_AFTER_SALE_GROUP,
     val chatGroup: String = DEFAULT_CHAT_GROUP,
+    /** 用户能不能自己改昵称 / 头像：后台 app_config 的 profile_* 开关，缺键=允许 */
+    val profileNickEdit: Boolean = true,
+    val profileAvatarEdit: Boolean = true,
+    /** 后台配的候选头像，一行一个 */
+    val avatarPresets: List<String> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_AFTER_SALE_GROUP = "1137354980"
