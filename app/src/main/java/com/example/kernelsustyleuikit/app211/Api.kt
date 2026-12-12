@@ -23,6 +23,13 @@ object Api {
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    // 头像上传是几 MB 的 multipart，25 秒写超时在弱网下会先超时（服务端其实已经收下），
+    // 单独放宽，避免「上传成功却提示连不上服务器」。
+    private val uploadClient = client.newBuilder()
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
     /** 下载安装包用：几十 MB，读超时放宽到 5 分钟。 */
     private val downloadClient = client.newBuilder()
         .readTimeout(5, TimeUnit.MINUTES)
@@ -39,9 +46,9 @@ object Api {
         }.getOrElse { "请求失败（HTTP $status）" }
     }
 
-    private suspend fun exec(req: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun exec(req: Request, http: OkHttpClient = client): String = withContext(Dispatchers.IO) {
         try {
-            client.newCall(req).execute().use { resp ->
+            http.newCall(req).execute().use { resp ->
                 val text = resp.body.string()
                 if (!resp.isSuccessful) throw ApiException(resp.code, detailOf(text, resp.code))
                 text
@@ -148,7 +155,8 @@ object Api {
         val text = exec(
             Request.Builder().url("$BASE/api/v1/profile/avatar")
                 .post(body)
-                .apply { header("Authorization", "Bearer $token") }.build()
+                .apply { header("Authorization", "Bearer $token") }.build(),
+            uploadClient,
         )
         return userOf(text, token)
     }
