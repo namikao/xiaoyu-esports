@@ -30,6 +30,26 @@
       </a-space>
     </div>
 
+
+    <div class="xy-card">
+      <div class="section-head" style="margin-bottom: 8px">
+        <div>
+          <div class="card-title">十连抽</div>
+          <div class="xy-sub">
+            开启后 App 收费盘多一个「十连抽」按钮，一次抽 10 次、只扣一次费（下面的券数）。
+            没开就不显示，老版本 App 也不受影响。
+          </div>
+        </div>
+      </div>
+      <a-space wrap>
+        <a-switch v-model="tenEnabled" />
+        <span>开放十连抽</span>
+        <span style="margin-left: 12px">十次共扣</span>
+        <a-input-number v-model="tenCost" :min="1" :max="1000" style="width: 140px" />
+        <span>张券（积分按 1 券 = 上面那个积分数折算）</span>
+        <a-button type="primary" :loading="savingTen" @click="saveTen">保存</a-button>
+      </a-space>
+    </div>
     <div class="xy-card mode-card">
       <a-tabs v-model:active-key="mode" type="rounded" @change="load">
         <a-tab-pane key="free" title="免费盘 · 积分" />
@@ -282,6 +302,29 @@ const pools = ref([])
 // 1 张券抵多少积分（app_config.lottery_points_per_ticket）
 const pointsPerTicket = ref(1000)
 const savingRate = ref(false)
+const tenEnabled = ref(false)
+const tenCost = ref(10)
+const savingTen = ref(false)
+
+async function saveTen() {
+  const n = Math.floor(Number(tenCost.value) || 0)
+  if (n < 1) return Message.warning('十连抽至少扣 1 张券')
+  savingTen.value = true
+  try {
+    await api('/api/admin/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        items: { lottery_ten_enabled: tenEnabled.value ? '1' : '0', lottery_ten_cost: String(n) },
+      }),
+    })
+    tenCost.value = n
+    Message.success('已保存')
+  } catch (e) {
+    Message.error(e.message)
+  } finally {
+    savingTen.value = false
+  }
+}
 
 const modeLabels = { free: '免费盘', paid: '收费盘', scratch: '刮刮乐', box: '潮玩盲盒' }
 const modeLabel = computed(() => modeLabels[mode.value] || '转盘')
@@ -369,6 +412,9 @@ async function loadRate() {
     const kv = await api('/api/admin/config')
     const n = Number(kv.lottery_points_per_ticket)
     pointsPerTicket.value = Number.isFinite(n) && n > 0 ? n : 1000
+    tenEnabled.value = ['1', 'true', 'on', 'yes'].includes(String(kv.lottery_ten_enabled ?? '0').toLowerCase())
+    const c = Number(kv.lottery_ten_cost)
+    tenCost.value = Number.isFinite(c) && c > 0 ? c : 10
   } catch (e) {
     Message.error(e.message)
   }

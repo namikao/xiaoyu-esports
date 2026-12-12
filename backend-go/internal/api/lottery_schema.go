@@ -124,4 +124,7 @@ var lotteryDefaultConfig = [][2]string{
 	{"lottery_box_size", "12"},
 	// 1 张抽奖券抵多少积分：收费盘 / 刮刮乐 / 盲盒可以让用户选用券还是用积分。
 	{"lottery_points_per_ticket", "1000"},
+	// 十连抽：默认关闭，后台开了才显示；lottery_ten_cost 是十次总共扣多少张券。
+	{"lottery_ten_enabled", "0"},
+	{"lottery_ten_cost", "10"},
 }

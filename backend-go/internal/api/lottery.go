@@ -29,6 +29,7 @@ func (s *Server) registerLottery(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/lottery", s.lotteryUserHandler(s.lotteryInfo))
 	m.HandleFunc("POST /api/v1/lottery/checkin", s.lotteryUserHandler(s.lotteryCheckin))
 	m.HandleFunc("POST /api/v1/lottery/draw", s.lotteryUserHandler(s.lotteryDraw))
+	m.HandleFunc("POST /api/v1/lottery/draw-ten", s.lotteryUserHandler(s.lotteryDrawTen))
 	m.HandleFunc("POST /api/v1/lottery/scratch", s.lotteryUserHandler(s.lotteryScratch))
 	m.HandleFunc("GET /api/v1/box", s.lotteryUserHandler(s.lotteryBoxInfo))
 	m.HandleFunc("POST /api/v1/box/open", s.lotteryUserHandler(s.lotteryBoxOpen))
@@ -818,11 +819,8 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 	cost := s.lotteryCfgInt(s.Store.DB, costKey, def)
 	t := lotteryNow()
 
-	var prize lotteryPrize
-	var card lotteryCard
-	var kind, code string
-	var value int64
-	var index, points, tickets int64
+	var out lotteryDrawOutcome
+	var points, tickets int64
 	var pointsSpent, ticketsSpent int64
 	paidWith := "points"
 
@@ -855,25 +853,9 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 		if len(prizes) == 0 {
 			return lotteryErrorf(http.StatusBadRequest, "这个转盘还没配置奖品")
 		}
-		picked, err := lotteryPickWeighted(prizes)
+		out, err = s.lotteryDrawOne(tx, u.ID, mode, prizes, int64(cost), t)
 		if err != nil {
 			return err
-		}
-		prize = picked
-		kind = picked.Kind
-		if kind == "" {
-			kind = "none"
-		}
-		value = picked.Value
-		if kind == "card" {
-			card, err = lotteryTakeCard(tx, picked, u.ID)
-			if err != nil {
-				return err
-			}
-			if card.Code == "" {
-				kind, value = "none", 0
-			}
-			code = card.Code
 		}
 
 		// 原子扣费：free 扣积分（并发下不会扣穿）；paid 已在上面的统一扣费里扣过。
@@ -888,34 +870,8 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 			pointsSpent = int64(cost)
 		}
 
-		switch kind {
-		case "points":
-			if _, err := tx.Exec(`UPDATE users SET points = points + ? WHERE id = ?`, value, u.ID); err != nil {
-				return err
-			}
-		case "tickets":
-			if _, err := tx.Exec(`UPDATE users SET tickets = tickets + ? WHERE id = ?`, value, u.ID); err != nil {
-				return err
-			}
-		}
-		if err := tx.QueryRow(`SELECT points, tickets FROM users WHERE id = ?`, u.ID).
-			Scan(&points, &tickets); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
-				` VALUES (?,?,?,?,?,?,?,?,?)`,
-			u.ID, mode, lotteryWonName(prize, kind), kind, value, cost, lotteryLogCardName(card, prize, kind), code, t,
-		); err != nil {
-			return err
-		}
-		for i, p := range prizes {
-			if p.ID == prize.ID {
-				index = int64(i)
-				break
-			}
-		}
-		return nil
+		return tx.QueryRow(`SELECT points, tickets FROM users WHERE id = ?`, u.ID).
+			Scan(&points, &tickets)
 	})
 	if !lotteryReplyErr(w, err) {
 		return
@@ -924,17 +880,183 @@ func (s *Server) lotteryDraw(w http.ResponseWriter, r *http.Request, u lotteryUs
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"prize": map[string]any{
-			"id": prize.ID, "name": lotteryWonName(prize, kind), "kind": kind, "value": value, "code": code,
-			"card_name": lotteryLogCardName(card, prize, kind), "card_content": code,
-			"project": lotteryCardProject(card),
+			"id": out.PrizeID, "name": out.Name, "kind": out.Kind, "value": out.Value, "code": out.Code,
+			"card_name": out.CardName, "card_content": out.Code,
+			"project": out.Project,
 		},
-		"index":         index,
+		"index":         out.Index,
 		"points":        points,
 		"tickets":       tickets,
 		"paid_with":     paidWith,
 		"points_spent":  pointsSpent,
 		"tickets_spent": ticketsSpent,
 	})
+}
+
+// lotteryDrawOutcome 单次抽奖的结果，一次 10 连抽就是一串它。
+type lotteryDrawOutcome struct {
+	PrizeID  int64
+	Name     string
+	Kind     string
+	Value    int64
+	Code     string
+	CardName string
+	Project  string
+	Index    int64
+}
+
+// lotteryDrawOne 在事务里抽一次：选奖 → 发卡 / 加积分券 → 写一条日志。
+// 扣费由调用方负责（单抽在 lotteryDraw，十连在 lotteryDrawTen），
+// 这样十连里任何一次失败都能让整个事务回滚。
+func (s *Server) lotteryDrawOne(tx *sql.Tx, uid int64, mode string, prizes []lotteryPrize, cost int64, t string) (lotteryDrawOutcome, error) {
+	var out lotteryDrawOutcome
+	picked, err := lotteryPickWeighted(prizes)
+	if err != nil {
+		return out, err
+	}
+	kind := picked.Kind
+	if kind == "" {
+		kind = "none"
+	}
+	value := picked.Value
+	var card lotteryCard
+	code := ""
+	if kind == "card" {
+		card, err = lotteryTakeCard(tx, picked, uid)
+		if err != nil {
+			return out, err
+		}
+		if card.Code == "" {
+			kind, value = "none", 0
+		}
+		code = card.Code
+	}
+	switch kind {
+	case "points":
+		if _, err := tx.Exec(`UPDATE users SET points = points + ? WHERE id = ?`, value, uid); err != nil {
+			return out, err
+		}
+	case "tickets":
+		if _, err := tx.Exec(`UPDATE users SET tickets = tickets + ? WHERE id = ?`, value, uid); err != nil {
+			return out, err
+		}
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO lottery_logs(user_id, mode, prize_name, kind, value, cost, card_name, card_content, created_at)`+
+			` VALUES (?,?,?,?,?,?,?,?,?)`,
+		uid, mode, lotteryWonName(picked, kind), kind, value, cost, lotteryLogCardName(card, picked, kind), code, t,
+	); err != nil {
+		return out, err
+	}
+	index := int64(0)
+	for i, p := range prizes {
+		if p.ID == picked.ID {
+			index = int64(i)
+			break
+		}
+	}
+	return lotteryDrawOutcome{
+		PrizeID:  picked.ID,
+		Name:     lotteryWonName(picked, kind),
+		Kind:     kind,
+		Value:    value,
+		Code:     code,
+		CardName: lotteryLogCardName(card, picked, kind),
+		Project:  lotteryCardProject(card),
+		Index:    index,
+	}, nil
+}
+
+// lotteryDrawTen 十连抽：一次扣 10 次的钱、连发 10 次奖。
+// 全程一个事务：任何一次失败（余额、卡密、写日志）都不扣费、不发奖。
+func (s *Server) lotteryDrawTen(w http.ResponseWriter, r *http.Request, u lotteryUser) {
+	var in struct {
+		Mode string `json:"mode"`
+		Pay  string `json:"pay"`
+	}
+	if err := lotteryDecode(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, "参数不合法")
+		return
+	}
+	if in.Mode == "free" {
+		fail(w, http.StatusBadRequest, "十连抽只在付费盘开放")
+		return
+	}
+	if !s.lotteryCfgOn("lottery_ten_enabled", false) {
+		fail(w, http.StatusForbidden, "十连抽还没开放")
+		return
+	}
+	cost := s.lotteryCfgInt(s.Store.DB, "lottery_ten_cost", 10)
+	if cost < 1 {
+		cost = 10
+	}
+	perDraw := cost / 10
+	if perDraw < 1 {
+		perDraw = 1
+	}
+	t := lotteryNow()
+
+	items := make([]map[string]any, 0, 10)
+	var points, tickets, pointsSpent, ticketsSpent int64
+	paidWith := "ticket"
+	if in.Pay == "points" {
+		paidWith = "points"
+	}
+
+	err := s.lotteryTx(func(tx *sql.Tx) error {
+		var e error
+		pointsSpent, ticketsSpent, e = s.spendTicketsOrPoints(tx, u.ID, int64(cost), in.Pay)
+		if e != nil {
+			return e
+		}
+		prizes, err := lotteryDrawablePrizes(tx, "paid")
+		if err != nil {
+			return err
+		}
+		if len(prizes) == 0 {
+			return lotteryErrorf(http.StatusBadRequest, "这个转盘还没配置奖品")
+		}
+		for i := 0; i < 10; i++ {
+			out, err := s.lotteryDrawOne(tx, u.ID, "paid", prizes, int64(perDraw), t)
+			if err != nil {
+				return err
+			}
+			items = append(items, map[string]any{
+				"id": out.PrizeID, "name": out.Name, "kind": out.Kind, "value": out.Value,
+				"code": out.Code, "card_name": out.CardName, "card_content": out.Code,
+				"project": out.Project, "index": out.Index,
+			})
+		}
+		return tx.QueryRow(`SELECT points, tickets FROM users WHERE id = ?`, u.ID).
+			Scan(&points, &tickets)
+	})
+	if !lotteryReplyErr(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"items":         items,
+		"points":        points,
+		"tickets":       tickets,
+		"paid_with":     paidWith,
+		"points_spent":  pointsSpent,
+		"tickets_spent": ticketsSpent,
+	})
+}
+
+// lotteryCfgOn 读 app_config 里的开关，缺键用 def。
+func (s *Server) lotteryCfgOn(key string, def bool) bool {
+	var v string
+	if err := s.Store.DB.QueryRow(`SELECT v FROM app_config WHERE k=?`, key).Scan(&v); err != nil {
+		return def
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "on", "yes":
+		return true
+	case "0", "false", "off", "no":
+		return false
+	}
+	return def
 }
 
 // ---------------------------------------------------------------- 刮刮乐

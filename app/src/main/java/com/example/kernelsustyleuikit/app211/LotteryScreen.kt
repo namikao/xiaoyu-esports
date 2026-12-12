@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,16 +106,28 @@ private val Golden = Color(0xFFFFD35C)
 private val InkBg = Color(0xFF070A12)
 
 @Composable
-fun LotteryOverlay(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
-    GamePage(onClose) { close -> LotteryPage(session, onNeedLogin, close) }
+fun LotteryOverlay(
+    session: SessionData?,
+    onNeedLogin: () -> Unit,
+    onClose: () -> Unit,
+    cfg: AppConfig = AppConfig(),
+) {
+    GamePage(onClose) { close -> LotteryPage(session, onNeedLogin, close, cfg) }
 }
 
 @Composable
-private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () -> Unit) {
+private fun LotteryPage(
+    session: SessionData?,
+    onNeedLogin: () -> Unit,
+    onClose: () -> Unit,
+    cfg: AppConfig,
+) {
     var info by remember { mutableStateOf<LotteryInfo?>(null) }
     var mode by remember { mutableStateOf("free") }
     var spinning by remember { mutableStateOf(false) }
     var payOpen by remember { mutableStateOf(false) }
+    var tenPayOpen by remember { mutableStateOf(false) }
+    var tenItems by remember { mutableStateOf<List<LotteryResult>?>(null) }
     var result by remember { mutableStateOf<LotteryResult?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val rotation = remember { Animatable(0f) }
@@ -170,6 +185,20 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                     )
                     ticker.cancel()
                     result = r
+                    info = info?.copy(points = r.points, tickets = r.tickets)
+                }
+                .onFailure { err = it.message }
+            spinning = false
+        }
+    }
+
+    fun drawTen(token: String, pay: String) {
+        scope.launch {
+            spinning = true
+            err = null
+            runCatching { Api.lotteryDrawTen(token, pay) }
+                .onSuccess { r ->
+                    tenItems = r.items
                     info = info?.copy(points = r.points, tickets = r.tickets)
                 }
                 .onFailure { err = it.message }
@@ -287,6 +316,33 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                             )
                         }
                     }
+                    if (mode == "paid" && cfg.lotteryTenEnabled) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier
+                                .glassClickable(enabled = !spinning) {
+                                    val s = session ?: run { onNeedLogin(); return@glassClickable }
+                                    if (info?.paid?.items.isNullOrEmpty()) return@glassClickable
+                                    tenPayOpen = true
+                                }
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFFF8A3D), Color(0xFFFF4D9D)),
+                                    ),
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 22.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "十连抽 · ${cfg.lotteryTenCost} 张券",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -317,6 +373,26 @@ private fun LotteryPage(session: SessionData?, onNeedLogin: () -> Unit, onClose:
                 confirmLabel = "收下",
                 onConfirm = { result = null },
             )
+        }
+
+        if (tenPayOpen) {
+            PaySheet(
+                backdrop = bd,
+                cost = cfg.lotteryTenCost,
+                points = info?.points ?: 0,
+                tickets = info?.tickets ?: 0,
+                pointsPerTicket = info?.pointsPerTicket ?: 1000,
+                onDismiss = { tenPayOpen = false },
+                onPick = { pay ->
+                    tenPayOpen = false
+                    val s = session ?: return@PaySheet
+                    drawTen(s.token, pay)
+                },
+            )
+        }
+
+        tenItems?.let { items ->
+            TenResultSheet(items = items, onClose = { tenItems = null })
         }
 
         if (payOpen) {
@@ -954,6 +1030,103 @@ internal fun GlassPrizeSheet(
                         .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
                         .padding(horizontal = 36.dp, vertical = 11.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 十连抽结果：一次看全 10 条，不弹 10 个窗。
+ * 卡密类直接显示卡密正文（和单抽弹窗一致）。
+ */
+@Composable
+private fun TenResultSheet(items: List<LotteryResult>, onClose: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.66f))
+            .clickable { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(20.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF121020).copy(alpha = 0.96f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                .clickable { }
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+        ) {
+            Text(
+                "十连抽结果",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items.forEachIndexed { i, it ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${i + 1}",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.width(22.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                it.name,
+                                color = if (it.kind == "none") Color.White.copy(alpha = 0.6f) else Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (it.cardContent.isNotBlank()) {
+                                Text(
+                                    it.cardContent,
+                                    color = Golden,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                        Text(
+                            when (it.kind) {
+                                "card" -> "卡密"
+                                "points" -> "积分"
+                                "tickets" -> "抽奖券"
+                                "physical" -> "实物"
+                                else -> "谢谢参与"
+                            },
+                            color = Color.White.copy(alpha = 0.5f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF8B6CFF), Color(0xFF3FD0FF))))
+                    .glassClickable { onClose() }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("收下", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
