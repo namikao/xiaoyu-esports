@@ -187,7 +187,14 @@ fun ServiceTab(session: SessionData?, onNeedLogin: () -> Unit, backdrop: Backdro
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBackdrop(backdrop = backdrop, shape = { RectangleShape }, effects = {}),
+                .then(
+                    // miuix 的采样层走 RenderEffect，API 31 以下画不出来，直接省掉这层
+                    if (liquidGlassBlurSupported) {
+                        Modifier.drawBackdrop(backdrop = backdrop, shape = { RectangleShape }, effects = {})
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         // 很淡的深色罩：白字在任意壁纸上都能读，但壁纸仍然透出来
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
@@ -820,7 +827,13 @@ private fun ChatScaffold(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .drawBackdrop(backdrop = wp, shape = { RectangleShape }, effects = {}),
+                        .then(
+                            if (liquidGlassBlurSupported) {
+                                Modifier.drawBackdrop(backdrop = wp, shape = { RectangleShape }, effects = {})
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
             // 淡黑罩：壁纸亮的时候白字也能读

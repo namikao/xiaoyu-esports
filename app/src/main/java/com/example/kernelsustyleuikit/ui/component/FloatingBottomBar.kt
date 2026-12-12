@@ -2,6 +2,7 @@
 
 package com.example.kernelsustyleuikit.ui.component
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -83,25 +84,27 @@ import kotlin.math.sqrt
 
 val LocalFloatingBottomBarTabScale = staticCompositionLocalOf { { 1f } }
 
-private val iosIndicatorSpecular: Highlight = Highlight(
-    width = 1.dp,
-    alpha = 1f,
-    style = BloomStroke(
-        color = Color.White.copy(alpha = 0.12f),
-        innerBlurRadius = 2.0.dp,
-        primaryLight = LightSource(
-            position = LightPosition(0.5f, -0.3f, -0.05f),
-            color = Color.White,
-            intensity = 1f,
+private val iosIndicatorSpecular: Highlight by lazy {
+    Highlight(
+        width = 1.dp,
+        alpha = 1f,
+        style = BloomStroke(
+            color = Color.White.copy(alpha = 0.12f),
+            innerBlurRadius = 2.0.dp,
+            primaryLight = LightSource(
+                position = LightPosition(0.5f, -0.3f, -0.05f),
+                color = Color.White,
+                intensity = 1f,
+            ),
+            secondaryLight = LightSource(
+                position = LightPosition(0.5f, 0.8f, -0.5f),
+                color = Color.White,
+                intensity = 0.4f,
+            ),
+            dualPeak = true,
         ),
-        secondaryLight = LightSource(
-            position = LightPosition(0.5f, 0.8f, -0.5f),
-            color = Color.White,
-            intensity = 0.4f,
-        ),
-        dualPeak = true,
-    ),
-)
+    )
+}
 
 // Mirrors miuix-blur HighlightStyle's LIGHT_REF — keep in sync.
 private const val LIGHT_REF_X = 0.5f
@@ -184,11 +187,13 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
+    // drawBackdrop 走 RenderEffect（API 31+）；老系统退回纯色面，别调用
+    val blurOn = isBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val isInDark = isInDarkTheme()
     val pillShape = remember { CircleShape }
     val accentColor = MiuixTheme.colorScheme.primary
     val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
-    val containerColor = if (isBlurEnabled) surfaceContainer.copy(0.4f) else surfaceContainer
+    val containerColor = if (blurOn) surfaceContainer.copy(0.4f) else surfaceContainer
 
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
@@ -318,7 +323,7 @@ fun FloatingBottomBar(
                     onClick = {}
                 )
                 .then(
-                    if (isBlurEnabled) {
+                    if (blurOn) {
                         Modifier.drawBackdrop(
                             backdrop = backdrop,
                             shape = { pillShape },
@@ -343,14 +348,14 @@ fun FloatingBottomBar(
                         Modifier.background(containerColor, pillShape)
                     }
                 )
-                .then(if (isBlurEnabled) interactiveHighlight.modifier else Modifier)
+                .then(if (blurOn) interactiveHighlight.modifier else Modifier)
                 .height(64.dp)
                 .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = content
         )
 
-        if (isBlurEnabled) {
+        if (blurOn) {
             CompositionLocalProvider(
                 LocalFloatingBottomBarTabScale provides {
                     lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
@@ -387,7 +392,7 @@ fun FloatingBottomBar(
 
         if (tabWidthPx > 0f) {
             val tabWidthDp = with(density) { tabWidthPx.toDp() }
-            if (isBlurEnabled) {
+            if (blurOn) {
                 Box(
                     Modifier
                         .padding(horizontal = 4.dp)

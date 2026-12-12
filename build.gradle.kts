@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.compose.compiler) apply false
 }
 
-extra["androidMinSdkVersion"] = 31
+extra["androidMinSdkVersion"] = 29
 // okhttp-android 5.5.0 等依赖要求 compileSdk >= 37
 extra["androidTargetSdkVersion"] = 37
 extra["androidCompileSdkVersion"] = 37

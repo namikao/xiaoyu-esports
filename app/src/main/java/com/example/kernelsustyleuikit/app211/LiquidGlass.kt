@@ -6,6 +6,7 @@ package com.example.kernelsustyleuikit.app211
  * 表面刻意压低透明度，避免挡住自定义壁纸。
  */
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -33,31 +34,41 @@ import top.yukonga.miuix.kmp.blur.highlight.Highlight
 import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
 
-val LiquidGlassHighlight: Highlight = Highlight(
-    width = 1.dp,
-    alpha = 1f,
-    style = BloomStroke(
-        color = Color.White.copy(alpha = 0.16f),
-        innerBlurRadius = 2.dp,
-        primaryLight = LightSource(
-            position = LightPosition(0.5f, -0.3f, -0.05f),
-            color = Color.White,
-            intensity = 1f,
+// lazy：Highlight/BloomStroke 里引用 RenderEffect，老系统上别在类初始化时就碰
+val LiquidGlassHighlight: Highlight by lazy {
+    Highlight(
+        width = 1.dp,
+        alpha = 1f,
+        style = BloomStroke(
+            color = Color.White.copy(alpha = 0.16f),
+            innerBlurRadius = 2.dp,
+            primaryLight = LightSource(
+                position = LightPosition(0.5f, -0.3f, -0.05f),
+                color = Color.White,
+                intensity = 1f,
+            ),
+            secondaryLight = LightSource(
+                position = LightPosition(0.5f, 0.8f, -0.5f),
+                color = Color.White,
+                intensity = 0.4f,
+            ),
+            dualPeak = true,
         ),
-        secondaryLight = LightSource(
-            position = LightPosition(0.5f, 0.8f, -0.5f),
-            color = Color.White,
-            intensity = 0.4f,
-        ),
-        dualPeak = true,
-    ),
-)
+    )
+}
 
 enum class LiquidGlassStyle {
     Panel,
     Card,
     Capsule,
 }
+
+/**
+ * miuix 的 drawBackdrop 走 RenderEffect，只有 API 31+ 画得出来。
+ * 低版本退回半透明底（`backdrop == null` 那条分支），别让玻璃面直接崩。
+ */
+internal val liquidGlassBlurSupported: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 @Composable
 fun LiquidGlassBox(
@@ -89,7 +100,7 @@ fun LiquidGlassBox(
     val highlight = remember { LiquidGlassHighlight }
 
     // backdrop 为 null 时不采样（弹窗背后没有独立背景层），退化成半透明白霜面
-    val glass = if (backdrop != null) {
+    val glass = if (backdrop != null && liquidGlassBlurSupported) {
         modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { glassShape },
