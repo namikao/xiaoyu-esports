@@ -292,7 +292,8 @@ private fun BoxPage(session: SessionData?, onNeedLogin: () -> Unit, onClose: () 
                 onPick = { pay ->
                     payOpen = false
                     val no = pendingNo
-                    if (no > 0) doOpen(no, pay)
+                    // 盒号由服务端从 0 开始编号，-1 才是「没选盒子」
+                    if (no >= 0) doOpen(no, pay)
                 },
             )
         }
