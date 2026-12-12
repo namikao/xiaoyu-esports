@@ -21,6 +21,30 @@
       </div>
     </div>
 
+    <div class="xy-card profile-card">
+      <div class="card-title">个人资料</div>
+      <p class="xy-sub">
+        控制 App 里用户能不能自己改昵称 / 头像。候选头像一行一个链接，App 从
+        <code>/api/v1/config</code> 读；留空就只允许用户自己上传。
+      </p>
+      <a-space direction="vertical" style="width: 100%; margin-top: 8px">
+        <a-space>
+          <a-switch v-model="profile.nickEdit" />
+          <span>允许用户自助改昵称</span>
+        </a-space>
+        <a-space>
+          <a-switch v-model="profile.avatarEdit" />
+          <span>允许用户自助改头像</span>
+        </a-space>
+        <a-textarea
+          v-model="profile.presets"
+          placeholder="https://.../a.png（一行一个）"
+          :auto-size="{ minRows: 3, maxRows: 8 }"
+        />
+        <a-button type="primary" :loading="profileSaving" @click="saveProfile">保存资料设置</a-button>
+      </a-space>
+    </div>
+
     <div class="xy-card">
       <a-table
         v-if="!isMobile"
@@ -215,6 +239,39 @@ const loading = ref(false)
 const saving = ref(false)
 const busyId = ref(0)
 
+const profile = reactive({ nickEdit: true, avatarEdit: true, presets: '' })
+const profileSaving = ref(false)
+
+const offValues = ['0', 'false', 'off', 'no']
+
+async function loadProfile() {
+  try {
+    const kv = await api('/api/admin/config')
+    profile.nickEdit = !offValues.includes(String(kv.profile_nick_edit ?? '1').toLowerCase())
+    profile.avatarEdit = !offValues.includes(String(kv.profile_avatar_edit ?? '1').toLowerCase())
+    profile.presets = kv.avatar_presets || ''
+  } catch (e) {
+    Message.error(e.message)
+  }
+}
+
+async function saveProfile() {
+  profileSaving.value = true
+  try {
+    const items = {
+      profile_nick_edit: profile.nickEdit ? '1' : '0',
+      profile_avatar_edit: profile.avatarEdit ? '1' : '0',
+      avatar_presets: profile.presets.trim(),
+    }
+    await api('/api/admin/config', { method: 'PUT', body: JSON.stringify({ items }) })
+    Message.success('资料设置已保存')
+  } catch (e) {
+    Message.error(e.message)
+  } finally {
+    profileSaving.value = false
+  }
+}
+
 const edit = reactive({ open: false, user: null, form: { nick: '', points: 0, tickets: 0, banned: false } })
 const reset = reactive({ open: false, user: null, password: '' })
 
@@ -342,6 +399,7 @@ function fromNow(s) {
 onMounted(() => {
   mq.addEventListener('change', onMq)
   load()
+  loadProfile()
 })
 onUnmounted(() => mq.removeEventListener('change', onMq))
 </script>

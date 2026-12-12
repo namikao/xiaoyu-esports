@@ -122,6 +122,7 @@ func (s *Server) Routes() http.Handler {
 	s.registerLottery(m)
 	s.registerService(m)
 	s.registerUsers(m)
+	s.registerProfile(m)
 	s.registerAdminUsers(m)
 	s.registerInject(m)
 	s.registerGame(m)

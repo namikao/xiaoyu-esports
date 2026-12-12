@@ -40,6 +40,10 @@ fun App211Root() {
                         session = null
                     },
                     onLoginRequest = { showLogin = true },
+                    onProfileSaved = { updated ->
+                        Session.update(ctx, updated)
+                        session = updated
+                    },
                 )
                 val s = session
                 if (showLogin && s == null) {

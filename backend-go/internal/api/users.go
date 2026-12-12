@@ -140,10 +140,11 @@ type publicUser struct {
 	Avatar string `json:"avatar"`
 }
 
-func toPublicUser(id int64, email, nick string) publicUser {
+// toPublicUser 头像优先用用户自己设的（users.avatar），否则回落到 QQ 头像。
+func toPublicUser(id int64, email, nick, avatar string) publicUser {
 	qq := qqOf(email)
-	avatar := ""
-	if qq != "" {
+	avatar = strings.TrimSpace(avatar)
+	if avatar == "" && qq != "" {
 		avatar = "https://q1.qlogo.cn/g?b=sdk&nk=" + qq + "&s=640"
 	}
 	return publicUser{ID: id, Email: email, Nick: nickOrDefault(email, nick), QQ: qq, Avatar: avatar}
@@ -191,14 +192,14 @@ func (s *Server) userFromRequest(r *http.Request) (publicUser, bool) {
 	}
 	var u publicUser
 	err := s.Store.DB.QueryRow(
-		`SELECT u.id, u.email, u.nick FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token=? AND u.banned=0`,
+		`SELECT u.id, u.email, u.nick, u.avatar FROM user_tokens t JOIN users u ON u.id = t.user_id WHERE t.token=? AND u.banned=0`,
 		token,
-	).Scan(&u.ID, &u.Email, &u.Nick)
+	).Scan(&u.ID, &u.Email, &u.Nick, &u.Avatar)
 	if err != nil {
 		return publicUser{}, false
 	}
 	_, _ = s.Store.DB.Exec(`UPDATE users SET last_seen=? WHERE id=?`, nowISO(), u.ID)
-	return toPublicUser(u.ID, u.Email, u.Nick), true
+	return toPublicUser(u.ID, u.Email, u.Nick, u.Avatar), true
 }
 
 // presenceOnlineSec 是「在线」判定窗口：App 前台每 45 秒心跳一次，两次没到就算离线。
@@ -458,7 +459,7 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
 		"token": token,
-		"user":  toPublicUser(uid, email, nick),
+		"user":  toPublicUser(uid, email, nick, ""),
 	})
 }
 
@@ -500,7 +501,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
 		"token": token,
-		"user":  toPublicUser(uid, email, nick),
+		"user":  toPublicUser(uid, email, nick, ""),
 	})
 }
 
