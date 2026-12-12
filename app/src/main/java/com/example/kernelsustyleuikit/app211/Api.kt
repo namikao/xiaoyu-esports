@@ -121,6 +121,9 @@ object Api {
         return authOf(text)
     }
 
+    /** 拉一次自己的资料：换设备或后台改过昵称/头像时同步本地会话。 */
+    suspend fun me(token: String): AuthResult = userOf(exec(get("/api/v1/auth/me", token)), token)
+
     /** 改昵称：成功后返回新的用户信息（token 不变）。 */
     suspend fun updateNickname(token: String, nick: String): AuthResult {
         val text = exec(
