@@ -41,7 +41,7 @@ class InteractiveHighlight(
     private var startPosition = Offset.Zero
     val offset: Offset get() = positionAnimation.value - startPosition
 
-    @Language("AGSL")
+    @get:Language("AGSL")
     // RuntimeShader 是 API 33 才有的，低版本 lazy 成 null，别在构造时就碰这个类
     private val shader: RuntimeShader? by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
