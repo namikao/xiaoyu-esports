@@ -29,6 +29,13 @@ DATE="$(date +%Y%m%d-%H%M%S)"
 : "${SERVICE_KEY:?先 export SERVICE_KEY（必须与 /opt/xiaoyu-console/.env 里的 SERVICE_KEY 一致）}"
 : "${ADMIN_PASSWORD:?先 export ADMIN_PASSWORD（与线上 systemd 里的一致）}"
 
+# SERVICE_KEY 必须是真值：曾经把 `$(sshpass -e ssh ...)` 的 usage 输出当成密钥写进 unit，
+# 结果 8080 与 8081 的 key 对不上，控制台所有 /api/admin/* 反代都 401（表现为「登录后又未登录」）。
+case "$SERVICE_KEY" in
+  *[[:space:]]*) echo "SERVICE_KEY 含空白字符，像是把命令输出当成了密钥：$SERVICE_KEY" >&2; exit 1 ;;
+esac
+[ "${#SERVICE_KEY}" -ge 16 ] || { echo "SERVICE_KEY 太短（${#SERVICE_KEY} 位），检查取值命令" >&2; exit 1; }
+
 for c in gh ssh sshpass scp python3 sha256sum od; do
   command -v "$c" >/dev/null || { echo "缺少命令: $c"; exit 1; }
 done
