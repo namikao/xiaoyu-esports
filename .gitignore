@@ -14,6 +14,7 @@ sign.properties
 node_modules/
 dist/
 .openchamber/
+app/src/main/assets/injector/
 *.apk
 *.jks
 backend/data/

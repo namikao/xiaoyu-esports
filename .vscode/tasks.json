@@ -1,0 +1,111 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "APK: 构建 Release（含注入器）",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\build-apk.ps1"
+      ],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "APK: 构建并安装到手机",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\build-apk.ps1",
+        "-Install"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "APK: 仅编译检查（compileReleaseKotlin）",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\build-apk.ps1",
+        "-Check",
+        "-SkipInjector"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "APK: 安装已有 APK 到手机",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "$apk = Get-ChildItem 'app\\build\\outputs\\apk\\release\\*.apk' | Sort-Object LastWriteTime | Select-Object -Last 1; if (-not $apk) { throw '没有 APK，先构建' }; adb install -r $apk.FullName"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "APK: 增量打包（跳过注入器编译）",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\build-apk.ps1",
+        "-SkipInjector"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Console: 构建前端（npm run build）",
+      "type": "shell",
+      "command": "npm",
+      "args": ["run", "build"],
+      "options": { "cwd": "${workspaceFolder}\\console\\web" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Backend Go: 交叉编译（linux/amd64）",
+      "type": "shell",
+      "command": "go",
+      "args": ["build", "-trimpath", "-o", "..\\dist\\xiaoyu-backend", "./cmd/server"],
+      "options": {
+        "cwd": "${workspaceFolder}\\backend-go",
+        "env": { "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gradle: clean",
+      "type": "shell",
+      "command": ".\\gradlew.bat",
+      "args": ["clean", "--no-daemon"],
+      "problemMatcher": []
+    },
+    {
+      "label": "手机: logcat 过滤本 App",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "adb logcat -v time | Select-String -Pattern 'com.xiaoyu.dj|AndroidRuntime|FATAL'"
+      ],
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

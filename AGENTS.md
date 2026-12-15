@@ -195,7 +195,7 @@ Agent: <工具名> <模型>
 - 发版只有一条顺序：
   1. 功能 PR 全部合并进 `main`
   2. 浪颜改版本号（或朋友开版本号 PR，浪颜合并）
-  3. Actions 手动 Run → `assembleRelease`（用 Secrets 签名）
+  3. 浪颜在 Windows 电脑本地 `scripts\build-apk.ps1` → `assembleRelease`（用 `sign.properties` 签名）
   4. 控制台「版本更新」页上传 APK，填**比线上大的**版本码，发布
 - 发版前核对线上：`GET /api/v1/config` 的 `apk_version_code` / `apk_version_name`，仓库版本必须比它大。
 - **两个人同时发版是事故**：发版前在群里说「我发版」，发完再说「发完」。
@@ -217,7 +217,7 @@ Agent: <工具名> <模型>
 ### 2.11 新成员上手（朋友第一次用）
 
 1. 接受 GitHub 邀请（Write 权限），`git clone https://github.com/namikao/xiaoyu-esports.git`
-2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0。**两个人的开发机都是手机**：gucinb 的手机能本地 `./gradlew` 编译；浪颜的手机编译不了，以 GitHub Actions 的结果为准（见第五节）
+2. 装 JDK 21 + Android SDK 37 / Build Tools 37.0.0 + NDK 27.2.12479018 + CMake 3.22.1。浪颜用 Windows 电脑本地编译（`scripts\build-apk.ps1` 或 VSCode 任务，见第五节）；gucinb 的手机能本地 `./gradlew` 编译；GitHub Actions 仅作 PR 编译校验
 3. `cp sign.example.properties sign.properties`，向浪颜要 keystore 和密码；`local.properties` 填自己的 SDK 路径。**这两个文件永远不提交。**
 4. 开 agent，发上面的开场白
 5. 建分支：`git switch -c gucinb/feat-xxx`
@@ -357,22 +357,43 @@ cp /opt/211-backend/data/211.db /root/211-$(date +%F).db   # 备份数据
 
 ### 编译
 
-见「五、构建与自检」：主路径是 GitHub Actions（PR 出 debug、手动触发出 release）；有电脑的人可以本地 `./gradlew`；服务器 `/opt/build211` 仅作备用。
+见「五、构建与自检」：浪颜在 Windows 电脑本地构建（`scripts\build-apk.ps1` / VSCode 任务），`./gradlew` 也可直接跑；GitHub Actions 只保留 PR 编译校验，不再用来出正式包。
 
 ---
 
 ## 五、构建与自检
 
-### 5.1 GitHub Actions（主路径）
+### 5.1 本地构建（主路径，浪颜的 Windows 电脑）
+
+环境（均已装在 F 盘，用户环境变量已设置）：`JAVA_HOME=F:\Apps\jdk21`、`ANDROID_HOME=F:\Android\Sdk`（platform 37.0 / build-tools 37.0.0 / ndk 27.2.12479018 / cmake 3.22.1 / platform-tools）、`GRADLE_USER_HOME=F:\OpenChamber-Computer\cache\gradle`、Go `F:\Apps\go`、Node `F:\Apps\node`、adb 连着华为手机（`SEA-AL00`）。
+
+```powershell
+# 构建 Release APK（会先编译注入器 andkittyinjector 再打包）
+powershell -ExecutionPolicy Bypass -File scripts\build-apk.ps1
+
+# 构建并 adb 安装到已连接的手机
+powershell -ExecutionPolicy Bypass -File scripts\build-apk.ps1 -Install
+
+# 仅编译检查（不出包）
+powershell -ExecutionPolicy Bypass -File scripts\build-apk.ps1 -Check -SkipInjector
+```
+
+- 注入器（`app/src/main/cpp` → `app/src/main/assets/injector/arm64-v8a/andkittyinjector`）不在 Gradle 里构建，脚本负责用 NDK + CMake 编译后拷进 assets；只改 Kotlin/资源时用 `-SkipInjector` 省时间。
+- 临时指向测试后端：`-ApiBase http://...`（对应 CI 的 `xyApiBase`，测试完别留在正式包）。
+- `sign.properties` 从 `sign.example.properties` 复制，填 4 项（KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），**永不提交**（已在 `.gitignore`）。签名 keystore 向浪颜要。
+- VSCode：`.vscode/tasks.json` 已配好「构建 Release / 构建并安装到手机 / 仅编译检查 / 构建控制台前端 / Go 交叉编译 / logcat」等任务（终端 → 运行任务）；`.vscode/extensions.json` 推荐扩展（Kotlin、Java、Gradle、Python、Go、Vue 等）。
+- 控制台前端：`cd console/web && npm run build`（产物 `dist/`）。Go 后端交叉编译见 `backend-go/README.md`。
+
+### 5.2 GitHub Actions（仅 PR 编译校验）
 
 `.github/workflows/build.yml`：
 
 | 触发 | 构建 | 产物 |
 |---|---|---|
 | PR / push 到 `main` | `:app:compileReleaseKotlin`（**只验证编译，不出包**） | 无 |
-| 手动 Run（`workflow_dispatch`） | `:app:assembleRelease`（用 secrets 签名） | `xiaoyu_v*_*-release.apk` |
+| 手动 Run（`workflow_dispatch`） | `:app:assembleRelease`（用 secrets 签名） | 仅作备用，正式包走本地构建 |
 
-> 用户明确要求：不要 debug 包。PR 只编译，正式包只在手动 Run 时产出。
+> 用户明确要求：不要 debug 包。PR 只编译；正式包用本地 `scripts\build-apk.ps1`。
 
 首次使用要在仓库 **Settings → Secrets and variables → Actions** 配 4 个 secret：
 
@@ -396,9 +417,9 @@ gh secret set KEY_PASSWORD -R namikao/xiaoyu-esports
 - secret 只在 `workflow_dispatch` 的 release 步骤里使用，禁止在别处 echo 出来。
 - `maven.aliyun.com` 偶发 502，重跑一次即可。
 
-### 5.2 本地编译（gucinb 的机器）
+### 5.2.1 直接 Gradle（gucinb 的机器 / 本地排查）
 
-需要 JDK 21、Android SDK Platform 37、Build Tools 37.0.0。
+需要 JDK 21、Android SDK Platform 37、Build Tools 37.0.0、NDK 27.2.12479018、CMake 3.22.1。
 
 ```bash
 ./gradlew :app:assembleDebug      # 不需要签名
@@ -422,20 +443,19 @@ scp root@189.105.81.196:/opt/build211/proj-xiaoyu/app/build/outputs/apk/release/
 
 ### 5.4 提交前自检
 
-1. CI 绿（或本地 `./gradlew :app:assembleDebug --no-daemon` 通过）
+1. CI 绿，或本地 `scripts\build-apk.ps1 -Check` / `./gradlew :app:assembleDebug --no-daemon` 通过
 2. 装机后能打开、登录页能渲染、四 tab 能切
 3. 后端改动：`/api/v1/health` 200、受影响接口实测
 
 ### 5.5 装机（浪颜的手机）
 
-```bash
-cp dist/xiaoyu_v*_*-release.apk /proc/1/root/data/local/tmp/new.apk
-chroot /proc/1/root /system/bin/pm install -r /data/local/tmp/new.apk   # 回 Success
-chroot /proc/1/root /system/bin/dumpsys package com.xiaoyu.dj | grep lastUpdateTime
-rm -f /proc/1/root/data/local/tmp/new.apk
+电脑已用 adb 连着华为手机（`SEA-AL00`），直接：
+
+```powershell
+adb install -r app\build\outputs\apk\release\xiaoyu_v*_*-release.apk   # 或 scripts\build-apk.ps1 -Install
 ```
 
-装完删掉 `/proc/1/root/storage/emulated/0/Download/DSH-Go/` 里**旧版本**的 `xiaoyu_*.apk`，只留最新一版（`211dj_*.apk` 是另一个 App，不要动）。chroot 里 `/sdcard` 是空的、也没有 `pm`，一律走 `/proc/1/root`。朋友用自己的电脑可以直接 `adb install -r`。
+以前在手机上 chroot 装机的命令仅作历史记录：`cp dist/... /proc/1/root/data/local/tmp/new.apk` + `chroot /proc/1/root /system/bin/pm install -r ...`。朋友用自己的电脑可以直接 `adb install -r`。
 
 ---
 

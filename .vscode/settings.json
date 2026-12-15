@@ -1,0 +1,23 @@
+{
+  "files.encoding": "utf8",
+  "java.configuration.runtimes": [
+    { "name": "JavaSE-21", "path": "${env:JAVA_HOME}", "default": true }
+  ],
+  "java.jdt.ls.java.home": "${env:JAVA_HOME}",
+  "kotlin.compiler.jvmTarget": "21",
+  "kotlin.java.source.compatibility": "1.8",
+  "gradle.nestedProjects": true,
+  "search.exclude": {
+    "**/build": true,
+    "**/.gradle": true,
+    "**/.cxx": true,
+    "**/node_modules": true,
+    "**/console/web/dist": true
+  },
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/.gradle/**": true,
+    "**/node_modules/**": true
+  },
+  "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

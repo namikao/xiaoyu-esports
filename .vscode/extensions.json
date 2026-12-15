@@ -1,0 +1,13 @@
+{
+  "recommendations": [
+    "fwcd.kotlin",
+    "redhat.java",
+    "vscjava.vscode-gradle",
+    "ms-vscode.cpptools-extension-pack",
+    "ms-vscode.cmake-tools",
+    "golang.go",
+    "ms-python.python",
+    "vue.volar",
+    "ms-vscode.powershell"
+  ]
+}
